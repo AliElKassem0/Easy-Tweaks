@@ -12,6 +12,7 @@ export type Report = {
   done: number; // finished so far, ok or failed
   failed: number;
   explorer: number; // succeeded, shows up after an Explorer restart
+  app: number; // succeeded, shows up after restarting the browser it's about
   signout: number; // succeeded, shows up after a PC restart
   finished: boolean;
 };
@@ -23,6 +24,7 @@ export function counted(r: Report, updated: TweakInfo | null): Report {
     done: r.done + 1,
     failed: r.failed + (updated ? 0 : 1),
     explorer: r.explorer + (updated?.effect === "explorer" ? 1 : 0),
+    app: r.app + (updated?.effect === "app" ? 1 : 0),
     signout: r.signout + (updated?.effect === "signout" ? 1 : 0),
   };
 }
@@ -35,7 +37,7 @@ export const plural = (n: number) => `${n} tweak${n === 1 ? "" : "s"}`;
 // and hovering pauses it, so you get time to read).
 // The logic is the same as before the redesign; only the look and the entrance changed.
 export function Toast({ report, onClose }: { report: Report; onClose: () => void }) {
-  const { name, apply, total, done, failed, explorer, signout, finished } = report;
+  const { name, apply, total, done, failed, explorer, app, signout, finished } = report;
   const ok = done - failed;
   const verb = apply ? "applied" : "reverted";
 
@@ -69,8 +71,9 @@ export function Toast({ report, onClose }: { report: Report; onClose: () => void
     title = name ? `${name} ${verb}` : `${plural(ok)} ${verb}`;
     sub =
       signout > 0 ? (apply ? "Please restart your PC to see the full changes" : "Please restart your PC to fully undo the changes")
-      : explorer === 0 || restart === "done" ? "All changes are active now"
-      : "Restart Explorer to see the changes now (open folders will close), or restart your PC";
+      : explorer > 0 && restart !== "done" ? "Restart Explorer to see the changes now (open folders will close), or restart your PC"
+      : app > 0 ? "Restart the browser to see the change"
+      : "All changes are active now";
   }
   if (restartError) sub = restartError;
 

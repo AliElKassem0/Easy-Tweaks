@@ -51,8 +51,8 @@ export const WindowsIcon = () => (
   </Icon>
 );
 
-export const ShieldIcon = () => (
-  <Icon>
+export const ShieldIcon = ({ size = 22 }: { size?: number }) => (
+  <Icon size={size}>
     <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.2-7.5 9.5-4.3-1.3-7.5-5-7.5-9.5V6z" />
     <path d="M9 12l2.2 2.2L15.5 10" />
   </Icon>
@@ -90,5 +90,46 @@ export const ChipIcon = ({ size = 16 }: { size?: number }) => (
 export const ThreadsIcon = ({ size = 16 }: { size?: number }) => (
   <Icon size={size}>
     <path d="M4 7h16M4 12h16M4 17h16" />
+  </Icon>
+);
+
+export const WarnIcon = ({ size = 11 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M12 3.5 22 20.5H2z" />
+    <path d="M12 10v4.5M12 17.5v.01" />
+  </Icon>
+);
+
+export const RocketIcon = () => (
+  <Icon>
+    <path d="M12 15.5 8.5 12c1.5-4.5 4.5-8 11-8.5-.5 6.5-4 9.5-8.5 11z" />
+    <path d="M8.5 12 5 12.5l-2 3 4 .5M12 15.5l-.5 3.5-3 2-.5-4" />
+    <circle cx="15" cy="9" r="1.5" />
+  </Icon>
+);
+
+export const CogIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" />
+  </Icon>
+);
+
+export const BulbIcon = () => (
+  <Icon>
+    <path d="M9 18h6M10 21h4" />
+    <path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" />
+  </Icon>
+);
+
+export const TrashIcon = ({ size = 14 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+  </Icon>
+);
+
+export const ExternalIcon = ({ size = 14 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
   </Icon>
 );

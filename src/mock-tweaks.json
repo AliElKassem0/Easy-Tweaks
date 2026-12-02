@@ -1,0 +1,925 @@
+{
+  "apps": [
+    {
+      "description": "MSN Weather",
+      "id": "weather",
+      "name": "Weather"
+    },
+    {
+      "description": "Microsoft News / MSN",
+      "id": "news",
+      "name": "News"
+    },
+    {
+      "description": "Microsoft's support chat app",
+      "id": "get_help",
+      "name": "Get Help"
+    },
+    {
+      "description": "Windows tips and getting-started guide",
+      "id": "tips",
+      "name": "Tips"
+    },
+    {
+      "description": "Microsoft Solitaire Collection (has ads)",
+      "id": "solitaire",
+      "name": "Solitaire Collection"
+    },
+    {
+      "description": "Windows 10 contacts app",
+      "id": "people",
+      "name": "People"
+    },
+    {
+      "description": "Sends feedback to Microsoft",
+      "id": "feedback_hub",
+      "name": "Feedback Hub"
+    },
+    {
+      "description": "Connects an Android phone or iPhone to the PC",
+      "id": "phone_link",
+      "name": "Phone Link"
+    },
+    {
+      "description": "Video editor",
+      "id": "clipchamp",
+      "name": "Clipchamp"
+    },
+    {
+      "description": "Both Teams apps, including the one used for work or school accounts",
+      "id": "teams",
+      "name": "Microsoft Teams"
+    }
+  ],
+  "tweaks": [
+    {
+      "admin": true,
+      "description": "Adds Windows' hidden Ultimate Performance plan and switches to it (no idle power saving for CPU and disks). Uses more power, meant for desktops. Revert switches back and deletes it. Apply this before the power settings below: they change the active plan",
+      "effect": "now",
+      "id": "ultimate_performance_plan",
+      "name": "Ultimate Performance Power Plan",
+      "page": "performance",
+      "section": "Power plan",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Turns off hibernation and Fast Startup and deletes hiberfil.sys, which frees several GB on the system drive. Shutting down becomes a full shutdown",
+      "effect": "now",
+      "id": "hibernation_off",
+      "name": "Disable Hibernation",
+      "page": "performance",
+      "section": "Power plan",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "USB devices (mouse, headset, audio interface) are never put to sleep to save power. Changes the active power plan",
+      "effect": "now",
+      "id": "usb_suspend_off",
+      "name": "Disable USB Selective Suspend",
+      "page": "performance",
+      "section": "Power plan",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "PCIe devices (GPU, NVMe SSD) keep their link at full power instead of dropping into power-saving states (Link State Power Management: Off). Changes the active power plan",
+      "effect": "now",
+      "id": "pcie_power_saving_off",
+      "name": "Disable PCIe Link Power Saving",
+      "page": "performance",
+      "section": "Power plan",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "While plugged in, the CPU never lowers its clock to save power. More heat and power use, meant for desktops. The battery setting stays as it is. Changes the active power plan",
+      "effect": "now",
+      "id": "min_cpu_state_100",
+      "name": "Minimum Processor State 100%",
+      "page": "performance",
+      "section": "Power plan",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows no longer slows down background apps to save power. Mostly matters on laptops",
+      "effect": "signout",
+      "id": "power_throttling_off",
+      "name": "Disable Power Throttling",
+      "page": "performance",
+      "section": "Power plan",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "The GPU schedules its own memory work instead of Windows. Needs a supported GPU and driver (GeForce 10 / Radeon RX 5000 and newer); results differ per game",
+      "effect": "signout",
+      "id": "hags_on",
+      "name": "Hardware-Accelerated GPU Scheduling",
+      "page": "performance",
+      "section": "GPU & games",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "While you play, Windows Update doesn't install updates or drivers and the game gets priority. On by default on most PCs",
+      "effect": "now",
+      "id": "game_mode_on",
+      "name": "Game Mode On",
+      "page": "performance",
+      "section": "GPU & games",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Sets the Games task of the multimedia scheduler (MMCSS) to High priority. Only apps that register with MMCSS use it, mostly audio apps: no measured gain in games",
+      "effect": "signout",
+      "id": "mmcss_games_priority",
+      "name": "High Priority for the \"Games\" Multimedia Task",
+      "page": "performance",
+      "section": "GPU & games",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Apps that use the multimedia scheduler (mostly audio) leave 10% CPU for background work instead of 20%. 10 instead of 0 keeps audio stable; no measured gain in games",
+      "effect": "signout",
+      "id": "system_responsiveness",
+      "name": "System Responsiveness 10%",
+      "page": "performance",
+      "section": "GPU & games",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows stops compressing memory pages, which saves some CPU work. Only for 32 GB of RAM or more: with less, Windows uses the much slower page file sooner",
+      "effect": "signout",
+      "id": "memory_compression_off",
+      "name": "Disable Memory Compression",
+      "page": "performance",
+      "section": "Memory & storage",
+      "warning": "Only do this with 32 GB of RAM or more. With 8–16 GB the PC can get slower when memory runs low.",
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows stops saving when each file was last opened. Most PCs already have this off (Windows decides by drive size); this makes it permanent",
+      "effect": "signout",
+      "id": "last_access_off",
+      "name": "Disable NTFS Last Access Time",
+      "page": "performance",
+      "section": "Memory & storage",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows tells the SSD which blocks are free, which keeps write speed up. On by default; this turns it back on if something disabled it",
+      "effect": "now",
+      "id": "trim_on",
+      "name": "SSD TRIM On",
+      "page": "performance",
+      "section": "Memory & storage",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Windows empties the Recycle Bin and deletes temporary files on its own when the drive runs low on space",
+      "effect": "now",
+      "id": "storage_sense_on",
+      "name": "Turn On Storage Sense",
+      "page": "performance",
+      "section": "Memory & storage",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "When shutting down, Windows waits 2 seconds instead of 5 for services to stop. Only affects how long shutdown takes",
+      "effect": "signout",
+      "id": "service_shutdown_fast",
+      "name": "Faster Service Shutdown",
+      "page": "performance",
+      "section": "Memory & storage",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Small TCP packets are sent right away instead of being grouped (TcpAckFrequency and TCPNoDelay on every network adapter). Most games use UDP or already do this, so only some older TCP games benefit",
+      "effect": "signout",
+      "id": "nagle_off",
+      "name": "Disable Nagle's Algorithm",
+      "page": "performance",
+      "section": "Network",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows stops limiting network packet processing while media plays. Meant for media playback; no measured gain in game ping",
+      "effect": "signout",
+      "id": "network_throttling_off",
+      "name": "Disable Network Throttling",
+      "page": "performance",
+      "section": "Network",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows Update stops downloading updates from, and uploading them to, other PCs (Delivery Optimization > Allow downloads from other PCs: Off)",
+      "effect": "now",
+      "id": "delivery_optimization_off",
+      "name": "Stop Sharing Updates With Other PCs",
+      "page": "performance",
+      "section": "Network",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Microsoft Defender stays on, but background scans use about 20% CPU on average at most, instead of 50%. Scans take longer",
+      "effect": "now",
+      "id": "defender_cpu_cap",
+      "name": "Limit Defender Scans to 20% CPU",
+      "page": "performance",
+      "section": "Security trade-offs",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Turns off Core isolation > Memory integrity (virtualization-based security). Can improve CPU performance and frame pacing in games, but removes a protection against malicious drivers",
+      "effect": "signout",
+      "id": "memory_integrity_off",
+      "name": "Disable Memory Integrity",
+      "page": "performance",
+      "section": "Security trade-offs",
+      "warning": "Lowers security: malicious or vulnerable drivers become easier to abuse. Windows Security will show a warning until you turn it back on.",
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Linear 1:1 cursor movement (turns off \"Enhance pointer precision\")",
+      "effect": "now",
+      "id": "mouse_accel_off",
+      "name": "Disable Mouse Acceleration",
+      "page": "input",
+      "section": "Mouse",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Apps that react to the cursor resting on something do so after 100 ms instead of 400 ms",
+      "effect": "now",
+      "id": "mouse_hover_fast",
+      "name": "Faster Hover Detection",
+      "page": "input",
+      "section": "Mouse",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Pressing Shift 5 times no longer opens the Sticky Keys popup",
+      "effect": "now",
+      "id": "sticky_keys_shortcut_off",
+      "name": "Disable Sticky Keys Shortcut",
+      "page": "input",
+      "section": "Keyboard",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Holding right Shift for 8 seconds no longer turns on Filter Keys",
+      "effect": "now",
+      "id": "filter_keys_shortcut_off",
+      "name": "Disable Filter Keys Shortcut",
+      "page": "input",
+      "section": "Keyboard",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Holding Num Lock for 5 seconds no longer turns on Toggle Keys",
+      "effect": "now",
+      "id": "toggle_keys_shortcut_off",
+      "name": "Disable Toggle Keys Shortcut",
+      "page": "input",
+      "section": "Keyboard",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Win + Ctrl + Enter no longer starts Narrator by accident",
+      "effect": "signout",
+      "id": "narrator_hotkey_off",
+      "name": "Disable Narrator Shortcut",
+      "page": "input",
+      "section": "Keyboard",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "A held key starts repeating after ~250 ms instead of ~500 ms",
+      "effect": "now",
+      "id": "keyboard_delay_min",
+      "name": "Shortest Key Repeat Delay",
+      "page": "input",
+      "section": "Keyboard",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Windows minimize and maximize instantly, without the zoom animation",
+      "effect": "now",
+      "id": "window_animations_off",
+      "name": "Disable Window Animations",
+      "page": "visual",
+      "section": "Effects",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Taskbar, Start and Settings use solid colors instead of see-through blur",
+      "effect": "signout",
+      "id": "transparency_off",
+      "name": "Disable Transparency",
+      "page": "visual",
+      "section": "Effects",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Hovering the far corner of the taskbar no longer makes all windows see-through",
+      "effect": "explorer",
+      "id": "aero_peek_off",
+      "name": "Disable Peek",
+      "page": "visual",
+      "section": "Effects",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Submenus open immediately instead of after a 400 ms hover delay",
+      "effect": "now",
+      "id": "menu_delay_off",
+      "name": "Instant Menus",
+      "page": "visual",
+      "section": "Speed",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Startup apps launch right after sign-in instead of after Windows' built-in delay",
+      "effect": "signout",
+      "id": "startup_delay_off",
+      "name": "Remove Startup App Delay",
+      "page": "visual",
+      "section": "Speed",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Removes the search box from the taskbar. Press Win and type to search, as before",
+      "effect": "explorer",
+      "id": "taskbar_search_off",
+      "name": "Hide Taskbar Search",
+      "page": "windows",
+      "section": "Taskbar",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Removes the Task View button from the taskbar. Win + Tab still works",
+      "effect": "explorer",
+      "id": "task_view_button_off",
+      "name": "Hide Task View Button",
+      "page": "windows",
+      "section": "Taskbar",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "File Explorer shows .exe, .txt, etc., so files like photo.jpg.exe are easy to spot",
+      "effect": "explorer",
+      "id": "show_file_extensions",
+      "name": "Show File Extensions",
+      "page": "windows",
+      "section": "File Explorer",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "File Explorer shows hidden files and folders, like AppData",
+      "effect": "explorer",
+      "id": "show_hidden_files",
+      "name": "Show Hidden Files",
+      "page": "windows",
+      "section": "File Explorer",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Snapping a window to a side no longer suggests windows to fill the other side",
+      "effect": "explorer",
+      "id": "snap_assist_off",
+      "name": "Disable Snap Assist",
+      "page": "windows",
+      "section": "Windows",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Shaking a window by its title bar no longer minimizes all others (already off by default on Windows 11)",
+      "effect": "explorer",
+      "id": "aero_shake_off",
+      "name": "Disable Shake to Minimize",
+      "page": "windows",
+      "section": "Windows",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Start, Jump Lists and File Explorer stop listing recently opened files",
+      "effect": "signout",
+      "id": "recent_files_off",
+      "name": "Don't Track Recent Files",
+      "page": "windows",
+      "section": "Activity history",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Windows stops counting which apps you open, so Start shows no \"Most used\" list",
+      "effect": "signout",
+      "id": "app_tracking_off",
+      "name": "Don't Track App Launches",
+      "page": "windows",
+      "section": "Activity history",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Start no longer shows promoted apps from the Microsoft Store (Windows 10)",
+      "effect": "signout",
+      "id": "start_suggestions_off",
+      "name": "Disable App Suggestions in Start",
+      "page": "debloat",
+      "section": "Suggestions & ads",
+      "warning": null,
+      "windows": "win10"
+    },
+    {
+      "admin": false,
+      "description": "Start no longer recommends tips, shortcuts and new apps (Windows 11)",
+      "effect": "signout",
+      "id": "start_recommendations_off",
+      "name": "Disable Start Recommendations",
+      "page": "debloat",
+      "section": "Suggestions & ads",
+      "warning": null,
+      "windows": "win11"
+    },
+    {
+      "admin": false,
+      "description": "The Settings app no longer shows suggested content",
+      "effect": "signout",
+      "id": "settings_suggestions_off",
+      "name": "Disable Suggestions in Settings",
+      "page": "debloat",
+      "section": "Suggestions & ads",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "No more \"tips and suggestions\" notifications while using Windows",
+      "effect": "signout",
+      "id": "windows_tips_off",
+      "name": "Disable Tips Notifications",
+      "page": "debloat",
+      "section": "Suggestions & ads",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "The lock screen no longer shows fun facts, tips and promotions",
+      "effect": "signout",
+      "id": "lock_screen_tips_off",
+      "name": "Disable Lock Screen Tips",
+      "page": "debloat",
+      "section": "Suggestions & ads",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Windows stops installing suggested apps in the background (doesn't remove ones already installed)",
+      "effect": "signout",
+      "id": "silent_installs_off",
+      "name": "Stop Silent App Installs",
+      "page": "debloat",
+      "section": "Suggestions & ads",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Start menu search shows only local results, no Bing web results (mainly Windows 10; newer Windows 11 builds may ignore it)",
+      "effect": "signout",
+      "id": "bing_search_off",
+      "name": "Disable Web Results in Start Search",
+      "page": "debloat",
+      "section": "Suggestions & ads",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Apps can no longer use your advertising ID to show personalized ads",
+      "effect": "signout",
+      "id": "advertising_id_off",
+      "name": "Disable Advertising ID",
+      "page": "debloat",
+      "section": "Privacy",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Microsoft stops using your diagnostic data for personalized tips and ads",
+      "effect": "signout",
+      "id": "tailored_experiences_off",
+      "name": "Disable Tailored Experiences",
+      "page": "debloat",
+      "section": "Privacy",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Windows stops asking you for feedback (Feedback frequency: Never)",
+      "effect": "signout",
+      "id": "feedback_prompts_off",
+      "name": "Disable Feedback Prompts",
+      "page": "debloat",
+      "section": "Privacy",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Turns off Game DVR, Windows' built-in game recording",
+      "effect": "signout",
+      "id": "game_dvr_master_off",
+      "name": "Disable Game DVR",
+      "page": "debloat",
+      "section": "Xbox Game Bar",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Turns off recording clips and screenshots with Xbox Game Bar",
+      "effect": "signout",
+      "id": "game_dvr_off",
+      "name": "Disable Game Bar Capture",
+      "page": "debloat",
+      "section": "Xbox Game Bar",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Game Bar no longer shows its tips panel when it opens",
+      "effect": "signout",
+      "id": "game_bar_tips_off",
+      "name": "Disable Game Bar Tips",
+      "page": "debloat",
+      "section": "Xbox Game Bar",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": false,
+      "description": "Like \"Adjust for best performance\" in System Properties (no fading, sliding, shadows or taskbar animations), but keeps smooth fonts and thumbnails",
+      "effect": "signout",
+      "id": "visual_best_performance",
+      "name": "Visual Effects: Best Performance",
+      "page": "visual",
+      "section": "Effects",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Same as Settings > Accessibility > Visual effects > Animation effects: Windows and apps skip most interface animations",
+      "effect": "now",
+      "id": "animation_effects_off",
+      "name": "Disable Animation Effects",
+      "page": "visual",
+      "section": "Effects",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Removes the Widgets button and board from the taskbar (Windows 11 policy, for all users)",
+      "effect": "signout",
+      "id": "widgets_off",
+      "name": "Disable Widgets",
+      "page": "windows",
+      "section": "Taskbar",
+      "warning": null,
+      "windows": "win11"
+    },
+    {
+      "admin": true,
+      "description": "Removes the weather and news button from the taskbar (Windows 10 policy, for all users)",
+      "effect": "signout",
+      "id": "news_interests_off",
+      "name": "Disable News and Interests",
+      "page": "windows",
+      "section": "Taskbar",
+      "warning": null,
+      "windows": "win10"
+    },
+    {
+      "admin": false,
+      "description": "Removes the Teams Chat button from the taskbar (Windows 11 before 23H2; newer versions don't have it)",
+      "effect": "explorer",
+      "id": "chat_icon_off",
+      "name": "Hide Chat Button",
+      "page": "windows",
+      "section": "Taskbar",
+      "warning": null,
+      "windows": "win11"
+    },
+    {
+      "admin": true,
+      "description": "Windows stops collecting and uploading the apps, files and websites you use (Activity history policy)",
+      "effect": "signout",
+      "id": "activity_history_off",
+      "name": "Disable Activity History",
+      "page": "debloat",
+      "section": "Privacy",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Turns off optional diagnostic data with a policy. Settings will then say \"Some settings are managed by your organization\"",
+      "effect": "signout",
+      "id": "diagnostic_data_required",
+      "name": "Required Diagnostic Data Only",
+      "page": "debloat",
+      "section": "Privacy",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Policy that turns off Game DVR for every account on this PC, not just yours",
+      "effect": "signout",
+      "id": "game_dvr_policy_off",
+      "name": "Block Game DVR for All Users",
+      "page": "debloat",
+      "section": "Xbox Game Bar",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Microsoft Store apps (Weather, Phone Link, ...) can no longer run in the background, for all users. Apps that need it only send notifications while open",
+      "effect": "signout",
+      "id": "background_apps_off",
+      "name": "Stop Store Apps Running in the Background",
+      "page": "debloat",
+      "section": "Background apps",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Edge no longer starts hidden when you sign in. Edge will show \"Your browser is managed by your organization\"",
+      "effect": "app",
+      "id": "edge_startup_boost_off",
+      "name": "Edge: Disable Startup Boost",
+      "page": "debloat",
+      "section": "Browsers",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Edge extensions and apps stop running in the background after you close Edge",
+      "effect": "app",
+      "id": "edge_background_off",
+      "name": "Edge: Stop Running After Closing",
+      "page": "debloat",
+      "section": "Browsers",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Edge puts tabs you haven't used for a while to sleep, which frees memory and CPU",
+      "effect": "app",
+      "id": "edge_sleeping_tabs_on",
+      "name": "Edge: Sleeping Tabs On",
+      "page": "debloat",
+      "section": "Browsers",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Chrome extensions and apps stop running in the background after you close Chrome. Chrome will show \"Managed by your organization\"",
+      "effect": "app",
+      "id": "chrome_background_off",
+      "name": "Chrome: Stop Running After Closing",
+      "page": "debloat",
+      "section": "Browsers",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Connected User Experiences and Telemetry (DiagTrack) stops sending diagnostic data to Microsoft",
+      "effect": "signout",
+      "id": "diagtrack_off",
+      "name": "Disable Telemetry Service",
+      "page": "services",
+      "section": "Telemetry",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Disables Microsoft Compatibility Appraiser, ProgramDataUpdater, Consolidator and UsbCeip, which collect compatibility and usage data. Tasks this PC doesn't have are skipped",
+      "effect": "now",
+      "id": "telemetry_tasks_off",
+      "name": "Disable Telemetry Scheduled Tasks",
+      "page": "services",
+      "section": "Telemetry",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows stops preloading your apps into RAM. Frees memory and avoids disk activity spikes; apps you use a lot may start a bit slower",
+      "effect": "signout",
+      "id": "sysmain_off",
+      "name": "Disable SysMain (Superfetch)",
+      "page": "services",
+      "section": "Performance",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Files are no longer indexed in the background. Start still finds apps and settings, but searching files in Start and File Explorer gets slower, and Outlook search can stop working",
+      "effect": "signout",
+      "id": "windows_search_off",
+      "name": "Disable Windows Search Indexing",
+      "page": "services",
+      "section": "Performance",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Only if you never print: printing and \"Microsoft Print to PDF\" stop working",
+      "effect": "signout",
+      "id": "print_spooler_off",
+      "name": "Disable Print Spooler",
+      "page": "services",
+      "section": "Features you may not use",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Offline maps for the Maps app are no longer downloaded or updated",
+      "effect": "signout",
+      "id": "maps_broker_off",
+      "name": "Disable Downloaded Maps Manager",
+      "page": "services",
+      "section": "Features you may not use",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Sending and receiving faxes from this PC stops working",
+      "effect": "signout",
+      "id": "fax_off",
+      "name": "Disable Fax",
+      "page": "services",
+      "section": "Features you may not use",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Nobody can edit this PC's registry over the network. Already disabled on a fresh install",
+      "effect": "signout",
+      "id": "remote_registry_off",
+      "name": "Disable Remote Registry",
+      "page": "services",
+      "section": "Features you may not use",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Only if you don't use Windows Insider preview builds",
+      "effect": "signout",
+      "id": "insider_service_off",
+      "name": "Disable Windows Insider Service",
+      "page": "services",
+      "section": "Features you may not use",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "For PCs without a touchscreen or pen: the on-screen touch keyboard and handwriting panel stop working",
+      "effect": "signout",
+      "id": "touch_keyboard_off",
+      "name": "Disable Touch Keyboard and Handwriting",
+      "page": "services",
+      "section": "Features you may not use",
+      "warning": "On some PCs typing in Start search, the emoji panel (Win + .) or Store apps stops working. Revert this if it happens.",
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Windows and apps can no longer find your location (weather, maps, Find my device, automatic time zone)",
+      "effect": "signout",
+      "id": "geolocation_off",
+      "name": "Disable Geolocation Service",
+      "page": "services",
+      "section": "Features you may not use",
+      "warning": null,
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Xbox Accessory Management, Live Auth Manager, Live Game Save and Live Networking. Only if you never use Game Pass, the Xbox app or Microsoft Store games",
+      "effect": "signout",
+      "id": "xbox_services_off",
+      "name": "Disable Xbox Services",
+      "page": "services",
+      "section": "Xbox",
+      "warning": "Game Pass and Microsoft Store games can't sign in or sync saves until you revert this. Xbox controllers' firmware updates also stop.",
+      "windows": "any"
+    },
+    {
+      "admin": true,
+      "description": "Only if BitLocker is off on every drive. Easy Tweaks checks this first and refuses if any drive is protected",
+      "effect": "signout",
+      "id": "bitlocker_service_off",
+      "name": "Disable BitLocker Service",
+      "page": "services",
+      "section": "Encryption",
+      "warning": "If a drive gets encrypted later (BitLocker or device encryption), Windows can't unlock or manage it while this service is disabled.",
+      "windows": "any"
+    }
+  ]
+}

@@ -2,12 +2,13 @@ import type { PointerEvent } from "react";
 import { motion, useSpring } from "motion/react";
 import type { TweakInfo } from "../types";
 import { Toggle } from "./Toggle";
-import { BoltIcon, PowerIcon, RefreshIcon } from "./Icons";
+import { BoltIcon, PowerIcon, RefreshIcon, ShieldIcon, WarnIcon } from "./Icons";
 
 // When a change shows up, as a small colored badge (effect comes from Rust)
 const EFFECTS = {
   now: { label: "Live", Icon: BoltIcon },
   explorer: { label: "Explorer", Icon: RefreshIcon },
+  app: { label: "Restart app", Icon: RefreshIcon },
   signout: { label: "Restart", Icon: PowerIcon },
 } as const;
 
@@ -31,9 +32,10 @@ const TILT = 5; // max degrees
 const tiltSpring = { stiffness: 220, damping: 18 };
 
 // Only displays a tweak. The state lives in TweakList, which tells the card what to show.
-export function TweakCard({ tweak, error, disabled, onToggle }: {
+export function TweakCard({ tweak, error, pending, disabled, onToggle }: {
   tweak: TweakInfo;
   error?: string;
+  pending: boolean; // Rust is still working on it
   disabled: boolean;
   onToggle: () => void;
 }) {
@@ -60,7 +62,7 @@ export function TweakCard({ tweak, error, disabled, onToggle }: {
   return (
     <motion.article
       variants={cardIn}
-      className={`card ${tweak.applied ? "on" : ""} ${error ? "error" : ""}`}
+      className={`card ${tweak.applied ? "on" : ""} ${error ? "error" : ""} ${pending ? "pending" : ""}`}
       style={{ rotateX, rotateY, transformPerspective: 900 }}
       whileHover={{ y: -3 }}
       onPointerMove={move}
@@ -72,6 +74,16 @@ export function TweakCard({ tweak, error, disabled, onToggle }: {
           <span className={`effect effect-${tweak.effect}`} title="When the change shows up">
             <effect.Icon /> {effect.label}
           </span>
+          {tweak.admin && (
+            <span className="badge badge-admin" title="Changes a setting for the whole PC (needs admin), not only your account">
+              <ShieldIcon size={11} /> System-wide
+            </span>
+          )}
+          {tweak.warning && (
+            <span className="badge badge-warn" title={tweak.warning}>
+              <WarnIcon /> Read first
+            </span>
+          )}
           {tweak.already_set && !error && <span className="note">Already set on this PC</span>}
         </div>
         <h3 className="card-name">{tweak.name}</h3>

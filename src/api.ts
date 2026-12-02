@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 // Every call to Rust goes through `call()`.
 //
@@ -16,4 +17,10 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
   if (inTauri) return invoke<T>(cmd, args);
   const { mockInvoke } = await import("./mock");
   return mockInvoke<T>(cmd, args);
+}
+
+// Opens a web page in the default browser (the opener plugin), or a new tab in the preview
+export function openLink(url: string) {
+  if (inTauri) openUrl(url);
+  else window.open(url, "_blank", "noopener");
 }

@@ -2,16 +2,17 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { call } from "../api";
-import type { Page, TweakInfo } from "../types";
+import type { TweakInfo, TweakPage } from "../types";
+import { AppList } from "./AppList";
+import { useConfirm } from "./Confirm";
 import { AnimatedNumber, PowerRing } from "./Gauges";
 import { PageHeader } from "./PageHeader";
 import { counted, Toast, type Report } from "./Toast";
 import { TweakCard } from "./TweakCard";
 
 // Holds all tweaks of one page: sections, the "X of N active" ring and Apply all / Revert all.
-// The data logic is unchanged from before the redesign; what's new is the header,
-// the card grid, the staggered entrance and the "surge" flash after Apply all.
-export function TweakList({ page, title }: { page: Exclude<Page, "dashboard">; title: string }) {
+// Tweaks with a warning need a confirmation before they're applied, and Apply all skips them.
+export function TweakList({ page, title }: { page: TweakPage; title: string }) {
   const [tweaks, setTweaks] = useState<TweakInfo[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({}); // tweak id -> error
   const [busy, setBusy] = useState(false); // true while Apply all / Revert all runs
@@ -19,6 +20,10 @@ export function TweakList({ page, title }: { page: Exclude<Page, "dashboard">; t
   const [surge, setSurge] = useState<{ n: number; x: number; y: number } | null>(null);
   const runs = useRef(0); // counts runs; a ref because changing it shouldn't re-render
   const ringRef = useRef<HTMLDivElement>(null); // where the surge starts from
+  // Tweaks waiting for Rust. Some commands take seconds (PowerShell, powercfg), so the
+  // card's switch is locked meanwhile, or a second click would toggle it back.
+  const [pending, setPending] = useState<Set<string>>(new Set());
+  const [ask, dialog] = useConfirm();
 
   useEffect(() => {
     call<TweakInfo[]>("list_tweaks", { page }).then(setTweaks);
@@ -38,19 +43,28 @@ export function TweakList({ page, title }: { page: Exclude<Page, "dashboard">; t
     }
   }
 
-  // A single card's toggle: same as toggle(), plus a toast with the result
+  // A single card's toggle: same as toggle(), plus a toast with the result.
+  // Turning on a tweak with a warning asks first.
   async function toggleOne(t: TweakInfo) {
+    if (!t.applied && t.warning && !(await ask({ title: t.name, body: t.warning, confirm: "Apply anyway" }))) return;
+    setPending((p) => new Set(p).add(t.id));
     const updated = await toggle(t);
-    const start: Report = { run: ++runs.current, name: t.name, apply: !t.applied, total: 1, done: 0, failed: 0, explorer: 0, signout: 0, finished: true };
+    setPending((p) => {
+      const next = new Set(p);
+      next.delete(t.id);
+      return next;
+    });
+    const start: Report = { run: ++runs.current, name: t.name, apply: !t.applied, total: 1, done: 0, failed: 0, explorer: 0, app: 0, signout: 0, finished: true };
     setReport(counted(start, updated));
   }
 
   // One after another (not all at once), so each card updates as it finishes.
   // A failing tweak shows its error in its own card and the rest keep going.
   // The toast follows along: `r` is updated after every tweak.
+  // Apply all leaves out tweaks with a warning: those are always a conscious, single choice.
   async function toggleAll(apply: boolean) {
-    const todo = tweaks.filter((t) => t.applied !== apply);
-    let r: Report = { run: ++runs.current, apply, total: todo.length, done: 0, failed: 0, explorer: 0, signout: 0, finished: false };
+    const todo = tweaks.filter((t) => t.applied !== apply && !(apply && t.warning));
+    let r: Report = { run: ++runs.current, apply, total: todo.length, done: 0, failed: 0, explorer: 0, app: 0, signout: 0, finished: false };
     setReport(r);
     setBusy(true);
     for (const t of todo) {
@@ -69,6 +83,8 @@ export function TweakList({ page, title }: { page: Exclude<Page, "dashboard">; t
   // Group cards by section, keeping the order from lib.rs
   const sections = [...new Set(tweaks.map((t) => t.section))];
   const active = tweaks.filter((t) => t.applied).length;
+  const canApply = tweaks.some((t) => !t.applied && !t.warning);
+  const skipped = tweaks.filter((t) => !t.applied && t.warning).length; // Apply all leaves these out
   const loaded = tweaks.length > 0;
   // Apply all's button fills up like a progress bar while it runs
   const applying = busy && report?.apply === true;
@@ -94,15 +110,20 @@ export function TweakList({ page, title }: { page: Exclude<Page, "dashboard">; t
               <button
                 className={applying ? "btn-primary running" : "btn-primary"}
                 onClick={() => toggleAll(true)}
-                disabled={busy || active === tweaks.length}
+                disabled={busy || pending.size > 0 || !canApply}
                 style={{ "--progress": progress } as CSSProperties}
               >
                 <span className="btn-fill" aria-hidden="true" />
                 <span className="btn-text">{applying ? "Applying…" : "Apply all"}</span>
               </button>
-              <button className="btn-ghost" onClick={() => toggleAll(false)} disabled={busy || active === 0}>
+              <button className="btn-ghost" onClick={() => toggleAll(false)} disabled={busy || pending.size > 0 || active === 0}>
                 Revert all
               </button>
+              {skipped > 0 && (
+                <div className="power-hint" title="Tweaks marked Read first are only applied one by one, after you confirm">
+                  Skips {skipped} marked "Read first"
+                </div>
+              )}
             </div>
           </motion.div>
         )}
@@ -130,12 +151,22 @@ export function TweakList({ page, title }: { page: Exclude<Page, "dashboard">; t
             </h2>
             <div className="grid">
               {list.map((t) => (
-                <TweakCard key={t.id} tweak={t} error={errors[t.id]} disabled={busy} onToggle={() => toggleOne(t)} />
+                <TweakCard
+                  key={t.id}
+                  tweak={t}
+                  error={errors[t.id]}
+                  pending={pending.has(t.id)}
+                  disabled={busy || pending.has(t.id)}
+                  onToggle={() => toggleOne(t)}
+                />
               ))}
             </div>
           </motion.section>
         );
       })}
+
+      {page === "debloat" && <AppList />}
+      {dialog}
 
       {/* createPortal puts the toast and the surge directly into <body>. They use
           position: fixed, and the page wrapper animates `filter` (the blur in the page

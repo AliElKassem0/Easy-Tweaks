@@ -14,11 +14,32 @@ Plain registry values, no admin, revertible from backups.json.
 | Windows | Taskbar search box · Task View button · Snap Assist · Show hidden files · Show file extensions · Recent file tracking · Program tracking · Startup app delay |
 | Gaming | Game DVR (`GameDVR_Enabled`) · Game Bar capture · Game Bar startup panel |
 
+## Admin mode (step 5, done)
+Decision: the whole app runs as admin (`src-tauri/app.manifest`, UAC prompt on every start).
+Added from a second feature list. Each tweak is still revertible from backups.json.
+
+| Page | Tweaks |
+|---|---|
+| Performance | Ultimate Performance plan · Hibernation off · USB selective suspend · PCIe link power saving · Minimum processor state 100% (plugged in) · Power throttling · GPU hardware scheduling · Game Mode · MMCSS Games priority · SystemResponsiveness 10 · Memory compression · NTFS last access · TRIM · Storage Sense · Service shutdown timeout · Nagle · NetworkThrottlingIndex · Delivery Optimization · Defender scan CPU 20% · Memory integrity |
+| Visual | "Best performance" visual effects (keeps font smoothing + thumbnails) · Animation effects |
+| Windows | Widgets (Win11 policy) · News and Interests (Win10 policy) · Chat button (Win11) |
+| Debloat | Activity history · Required diagnostic data only · Game DVR policy · Store apps in background · Edge startup boost / background / sleeping tabs · Chrome background · Remove built-in apps (one-off) |
+| Services | DiagTrack + 4 telemetry tasks · SysMain · Windows Search · Print Spooler · MapsBroker · Fax · Remote Registry · Insider service · Touch keyboard · Geolocation · Xbox services · BitLocker service (refused while a drive is protected) |
+| Tips | XMP/EXPO · Startup apps (opens Task Manager) · Browser settings · Free SSD space · Per-app background permissions · WinUtil / O&O links (never run from the app) · Measuring results |
+
+Some items were on the Dropped list below. They're in now because the user asked for them,
+with honest descriptions (no gain claims). Tweaks with a real risk have a warning: the app
+asks before applying them and Apply all skips them (memory compression, memory integrity,
+touch keyboard service, Xbox services, BitLocker service).
+
+To confirm on Windows: `TaskbarMn` / Widgets policy on 24H2, Defender's
+`ScanAvgCPULoadFactor` with Tamper Protection on, `powercfg -duplicatescheme` on Modern
+Standby laptops, `TabletInputService` name on Windows 11.
+
 ## Keep later: needs new engine work
 | Needs | Items |
 |---|---|
-| Admin (HKLM) | GPU Hardware Scheduling · Telemetry service (privacy, not FPS) |
-| Services / commands | SysMain · Search Indexer · Ultimate Performance plan · USB Selective Suspend · DNS → Cloudflare (browsing/privacy, not game ping) |
+| Commands | DNS → Cloudflare (browsing/privacy, not game ping) |
 | Sliders | Cursor speed · Double-click speed · Cursor blink rate · Menu delay |
 | One-off actions (label "can't be undone") | Flush DNS · Delete temp files · Disk Cleanup |
 
@@ -26,24 +47,24 @@ Plain registry values, no admin, revertible from backups.json.
 | Item | Why |
 |---|---|
 | TDR Delay 60s, Disable TDR Recovery | A GPU hang freezes the whole PC instead of recovering. No FPS gain. |
-| Disable Memory Compression | Worse when RAM runs low |
+| Disable Memory Compression | Worse when RAM runs low (added anyway with a warning, see Admin mode) |
 | Disable Dynamic Tick | Boot config change, more power use, no proven gain |
-| SystemResponsiveness, MMCSS Games, Foreground Quanta / Priority Boost | Only apps that opt into MMCSS (mostly audio); no measured gain in games |
+| SystemResponsiveness, MMCSS Games, Foreground Quanta / Priority Boost | Only apps that opt into MMCSS (mostly audio); no measured gain in games (first two added anyway, labeled) |
 | Mouse / Keyboard Driver Queue | Buffer size, not latency |
-| Nagle, NetworkThrottlingIndex, QoS 20%, DNS cache, TTL, MaxUserPorts, TimeWait | Ping myths; games use UDP or already disable Nagle; some are server-only |
-| TCP Auto-Tuning / Heuristics / Timestamps, NTFS Last-Access | Already the Windows default, or removed |
+| Nagle, NetworkThrottlingIndex, QoS 20%, DNS cache, TTL, MaxUserPorts, TimeWait | Ping myths; games use UDP or already disable Nagle; some are server-only (first two added anyway, labeled) |
+| TCP Auto-Tuning / Heuristics / Timestamps, NTFS Last-Access | Already the Windows default, or removed (NTFS Last-Access added anyway: makes the default permanent) |
 | NIC Interrupt Moderation / EEE / Flow Control / Power Saving | Different per network driver, can't revert reliably |
-| Mouse Trails, Snap To Default, Max Repeat Speed, Game Mode | Already the default |
+| Mouse Trails, Snap To Default, Max Repeat Speed, Game Mode | Already the default (Game Mode added anyway: shows "Already set" on most PCs) |
 | Drag threshold, Active Window Tracking | No gaming benefit; the latter only applies to an optional feature that's off by default |
 | Fullscreen Optimizations, Honor FSE | Usually neutral or better on modern Windows |
-| Cortana, People Bar, News & Interests | Removed in Windows 11, or blocked for outside apps |
+| Cortana, People Bar | Removed in Windows 11, or blocked for outside apps (News & Interests now works through its Win10 policy) |
 | Proxy auto-detect | Binary blob value; can break work/school networks |
 | Polling rate, "USB Stack", Safe Mode status, Last Sync, Profile | Windows can't set polling rate; the rest has no clear meaning or backend |
 
 ## Order
 0. ~~Commit + push toggle fix and Dashboard~~
 1. ~~HKCU toggles above + page structure (Visual / Windows pages, sections, Apply all / Revert all, "X of N active", active count on Dashboard)~~
-2. Engine: ~~apply now (`SystemParametersInfo`) instead of after sign-out~~, ~~Restart Explorer button~~, ~~hide tweaks that don't apply to the running Windows version (10 vs 11)~~. Still open: tweaks that write to more than one key (when a tweak needs it)
+2. ~~Engine: apply now (`SystemParametersInfo`) instead of after sign-out, Restart Explorer button, hide tweaks that don't apply to the running Windows version (10 vs 11), tweaks that write to more than one key~~
 3. Sliders
 4. Dashboard extras (uptime, disk, network, history chart, quick actions), Storage page, custom title bar
-5. Admin tweaks. Decide first: whole app as admin (UAC prompt on every start), or ask only when an admin tweak is clicked
+5. ~~Admin tweaks: whole app as admin~~ (see Admin mode above). Next: test them all on Windows

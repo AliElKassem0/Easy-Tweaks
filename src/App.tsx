@@ -9,16 +9,20 @@ import type { Page } from "./types";
 import { Dashboard } from "./components/Dashboard";
 import { TweakList } from "./components/TweakList";
 import { PageHeader } from "./components/PageHeader";
-import { EyeIcon, GaugeIcon, MouseIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
+import { BulbIcon, CogIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
+import { Tips } from "./components/Tips";
 
 // `hue` tints the animated background per page (an HSL hue, 0–360).
 // The accent color of the controls stays crimson everywhere, so the app keeps one identity.
-const pages: { id: Page; label: string; Icon: () => React.JSX.Element; hue: number }[] = [
+const pages: { id: Page; label: string; Icon: React.ComponentType<{ size?: number }>; hue: number }[] = [
   { id: "dashboard", label: "Dashboard", Icon: GaugeIcon, hue: 350 },
+  { id: "performance", label: "Performance", Icon: RocketIcon, hue: 8 },
   { id: "input", label: "Input", Icon: MouseIcon, hue: 330 },
-  { id: "visual", label: "Visual", Icon: EyeIcon, hue: 18 },
+  { id: "visual", label: "Visual", Icon: EyeIcon, hue: 28 },
   { id: "windows", label: "Windows", Icon: WindowsIcon, hue: 275 },
   { id: "debloat", label: "Debloat", Icon: ShieldIcon, hue: 195 },
+  { id: "services", label: "Services", Icon: CogIcon, hue: 225 },
+  { id: "tips", label: "Tips", Icon: BulbIcon, hue: 45 },
 ];
 
 // The mouse position over the window, as CSS variables, for the spotlight that
@@ -96,6 +100,11 @@ function App() {
                 <>
                   <PageHeader kicker="System online" title="Dashboard" />
                   <Dashboard />
+                </>
+              ) : page === "tips" ? (
+                <>
+                  <PageHeader kicker="Things only you can do" title="Tips" />
+                  <Tips />
                 </>
               ) : (
                 <TweakList page={page} title={current.label} />

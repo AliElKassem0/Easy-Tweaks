@@ -3,476 +3,275 @@ mod explorer;
 mod live;
 mod registry;
 mod stats;
+mod system;
+mod tweaks;
 #[cfg(windows)]
 mod windows_registry;
+#[cfg(windows)]
+mod windows_system;
 
 use backups::Backups;
-use live::Live;
-use registry::{RegValue, Registry};
+use registry::{Hive, RegValue, Registry};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use system::{System, BALANCED, ULTIMATE_TEMPLATE};
 use tauri::Manager;
-
-// The value a tweak writes. Same as RegValue, but with &'static str instead of String,
-// because a `const` can't create a String (that needs memory allocation at runtime).
-enum Value {
-    Sz(&'static str),
-    Dword(u32),
-}
-use Value::{Dword, Sz};
-
-impl Value {
-    fn to_reg(&self) -> RegValue {
-        match self {
-            Sz(s) => RegValue::Sz(s.to_string()),
-            Dword(n) => RegValue::Dword(*n),
-        }
-    }
-}
-
-// One registry value that a tweak changes
-struct Setting {
-    name: &'static str,
-    on: Value,              // what the tweak writes
-    default: Option<Value>, // the Windows default. None = doesn't exist on a fresh install
-}
-
-// When a change becomes visible
-#[derive(Clone, Copy)]
-enum Effect {
-    Now(Live), // right away (live.rs pushes it into the running session)
-    Explorer,  // after Explorer restarts (the toast offers a button) or a PC restart
-    SignOut,   // after signing out or restarting the PC
-}
-use Effect::{Explorer, Now, SignOut};
-
-// Which Windows versions a tweak does something on
-#[derive(Clone, Copy, PartialEq)]
-enum Version {
-    Any,
-    Win10, // builds below 22000
-    Win11, // builds 22000 and up
-}
-use Version::{Any, Win10, Win11};
-
-// One tweak = a registry key + the values it sets
-struct Tweak {
-    id: &'static str,
-    page: &'static str,    // which sidebar page shows it: "input" | "visual" | "windows" | "debloat"
-    section: &'static str, // heading it's grouped under on that page
-    name: &'static str,
-    description: &'static str,
-    key: &'static str,
-    values: &'static [Setting],
-    effect: Effect,
-    windows: Version,
-}
-
-const TWEAKS: &[Tweak] = &[
-    // ───────────── Input ─────────────
-    Tweak {
-        id: "mouse_accel_off",
-        page: "input",
-        section: "Mouse",
-        name: "Disable Mouse Acceleration",
-        description: "Linear 1:1 cursor movement (turns off \"Enhance pointer precision\")",
-        key: r"Control Panel\Mouse",
-        values: &[
-            Setting { name: "MouseSpeed", on: Sz("0"), default: Some(Sz("1")) },
-            Setting { name: "MouseThreshold1", on: Sz("0"), default: Some(Sz("6")) },
-            Setting { name: "MouseThreshold2", on: Sz("0"), default: Some(Sz("10")) },
-        ],
-        effect: Now(Live::Mouse),
-        windows: Any,
-    },
-    Tweak {
-        id: "mouse_hover_fast",
-        page: "input",
-        section: "Mouse",
-        name: "Faster Hover Detection",
-        description: "Apps that react to the cursor resting on something do so after 100 ms instead of 400 ms",
-        key: r"Control Panel\Mouse",
-        values: &[Setting { name: "MouseHoverTime", on: Sz("100"), default: Some(Sz("400")) }], // milliseconds
-        effect: Now(Live::HoverTime),
-        windows: Any,
-    },
-    // The 3 accessibility "Flags" values are bit fields.
-    // Bit 0x4 = "the keyboard shortcut is active". Each tweak clears only that bit.
-    Tweak {
-        id: "sticky_keys_shortcut_off",
-        page: "input",
-        section: "Keyboard",
-        name: "Disable Sticky Keys Shortcut",
-        description: "Pressing Shift 5 times no longer opens the Sticky Keys popup",
-        key: r"Control Panel\Accessibility\StickyKeys",
-        // 510 = 0x1FE -> 506 = 0x1FA
-        values: &[Setting { name: "Flags", on: Sz("506"), default: Some(Sz("510")) }],
-        effect: Now(Live::StickyKeys),
-        windows: Any,
-    },
-    Tweak {
-        id: "filter_keys_shortcut_off",
-        page: "input",
-        section: "Keyboard",
-        name: "Disable Filter Keys Shortcut",
-        description: "Holding right Shift for 8 seconds no longer turns on Filter Keys",
-        key: r"Control Panel\Accessibility\Keyboard Response",
-        // 126 = 0x7E -> 122 = 0x7A
-        values: &[Setting { name: "Flags", on: Sz("122"), default: Some(Sz("126")) }],
-        effect: Now(Live::FilterKeys),
-        windows: Any,
-    },
-    Tweak {
-        id: "toggle_keys_shortcut_off",
-        page: "input",
-        section: "Keyboard",
-        name: "Disable Toggle Keys Shortcut",
-        description: "Holding Num Lock for 5 seconds no longer turns on Toggle Keys",
-        key: r"Control Panel\Accessibility\ToggleKeys",
-        // 62 = 0x3E -> 58 = 0x3A
-        values: &[Setting { name: "Flags", on: Sz("58"), default: Some(Sz("62")) }],
-        effect: Now(Live::ToggleKeys),
-        windows: Any,
-    },
-    Tweak {
-        id: "narrator_hotkey_off",
-        page: "input",
-        section: "Keyboard",
-        name: "Disable Narrator Shortcut",
-        description: "Win + Ctrl + Enter no longer starts Narrator by accident",
-        key: r"Software\Microsoft\Narrator\NoRoam",
-        values: &[Setting { name: "WinEnterLaunchEnabled", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "keyboard_delay_min",
-        page: "input",
-        section: "Keyboard",
-        name: "Shortest Key Repeat Delay",
-        description: "A held key starts repeating after ~250 ms instead of ~500 ms",
-        key: r"Control Panel\Keyboard",
-        // scale 0-3 (0 = ~250 ms, 3 = ~1 s)
-        values: &[Setting { name: "KeyboardDelay", on: Sz("0"), default: Some(Sz("1")) }],
-        effect: Now(Live::KeyboardDelay),
-        windows: Any,
-    },
-    // ───────────── Visual ─────────────
-    Tweak {
-        id: "window_animations_off",
-        page: "visual",
-        section: "Effects",
-        name: "Disable Window Animations",
-        description: "Windows minimize and maximize instantly, without the zoom animation",
-        key: r"Control Panel\Desktop\WindowMetrics",
-        values: &[Setting { name: "MinAnimate", on: Sz("0"), default: Some(Sz("1")) }],
-        effect: Now(Live::MinAnimate),
-        windows: Any,
-    },
-    Tweak {
-        id: "transparency_off",
-        page: "visual",
-        section: "Effects",
-        name: "Disable Transparency",
-        description: "Taskbar, Start and Settings use solid colors instead of see-through blur",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-        values: &[Setting { name: "EnableTransparency", on: Dword(0), default: Some(Dword(1)) }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "aero_peek_off",
-        page: "visual",
-        section: "Effects",
-        name: "Disable Peek",
-        description: "Hovering the far corner of the taskbar no longer makes all windows see-through",
-        key: r"Software\Microsoft\Windows\DWM",
-        values: &[Setting { name: "EnableAeroPeek", on: Dword(0), default: Some(Dword(1)) }],
-        effect: Explorer,
-        windows: Any,
-    },
-    Tweak {
-        id: "menu_delay_off",
-        page: "visual",
-        section: "Speed",
-        name: "Instant Menus",
-        description: "Submenus open immediately instead of after a 400 ms hover delay",
-        key: r"Control Panel\Desktop",
-        // milliseconds
-        values: &[Setting { name: "MenuShowDelay", on: Sz("0"), default: Some(Sz("400")) }],
-        effect: Now(Live::MenuDelay),
-        windows: Any,
-    },
-    Tweak {
-        id: "startup_delay_off",
-        page: "visual",
-        section: "Speed",
-        name: "Remove Startup App Delay",
-        description: "Startup apps launch right after sign-in instead of after Windows' built-in delay",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
-        values: &[Setting { name: "StartupDelayInMSec", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-    // ───────────── Windows ─────────────
-    // Most Explorer settings live in the same key
-    Tweak {
-        id: "taskbar_search_off",
-        page: "windows",
-        section: "Taskbar",
-        name: "Hide Taskbar Search",
-        description: "Removes the search box from the taskbar. Press Win and type to search, as before",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Search",
-        values: &[Setting { name: "SearchboxTaskbarMode", on: Dword(0), default: None }],
-        effect: Explorer,
-        windows: Any,
-    },
-    Tweak {
-        id: "task_view_button_off",
-        page: "windows",
-        section: "Taskbar",
-        name: "Hide Task View Button",
-        description: "Removes the Task View button from the taskbar. Win + Tab still works",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        values: &[Setting { name: "ShowTaskViewButton", on: Dword(0), default: None }],
-        effect: Explorer,
-        windows: Any,
-    },
-    Tweak {
-        id: "show_file_extensions",
-        page: "windows",
-        section: "File Explorer",
-        name: "Show File Extensions",
-        description: "File Explorer shows .exe, .txt, etc., so files like photo.jpg.exe are easy to spot",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        // 1 = hide, 0 = show
-        values: &[Setting { name: "HideFileExt", on: Dword(0), default: Some(Dword(1)) }],
-        effect: Explorer,
-        windows: Any,
-    },
-    Tweak {
-        id: "show_hidden_files",
-        page: "windows",
-        section: "File Explorer",
-        name: "Show Hidden Files",
-        description: "File Explorer shows hidden files and folders, like AppData",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        // 1 = show, 2 = hide
-        values: &[Setting { name: "Hidden", on: Dword(1), default: Some(Dword(2)) }],
-        effect: Explorer,
-        windows: Any,
-    },
-    Tweak {
-        id: "snap_assist_off",
-        page: "windows",
-        section: "Windows",
-        name: "Disable Snap Assist",
-        description: "Snapping a window to a side no longer suggests windows to fill the other side",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        values: &[Setting { name: "SnapAssist", on: Dword(0), default: None }],
-        effect: Explorer,
-        windows: Any,
-    },
-    Tweak {
-        id: "aero_shake_off",
-        page: "windows",
-        section: "Windows",
-        name: "Disable Shake to Minimize",
-        description: "Shaking a window by its title bar no longer minimizes all others (already off by default on Windows 11)",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        values: &[Setting { name: "DisallowShaking", on: Dword(1), default: None }],
-        effect: Explorer,
-        windows: Any,
-    },
-    Tweak {
-        id: "recent_files_off",
-        page: "windows",
-        section: "Activity history",
-        name: "Don't Track Recent Files",
-        description: "Start, Jump Lists and File Explorer stop listing recently opened files",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        values: &[Setting { name: "Start_TrackDocs", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "app_tracking_off",
-        page: "windows",
-        section: "Activity history",
-        name: "Don't Track App Launches",
-        description: "Windows stops counting which apps you open, so Start shows no \"Most used\" list",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        values: &[Setting { name: "Start_TrackProgs", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-    // ───────────── Debloat ─────────────
-    // "SubscribedContent-<number>Enabled" are the switches behind
-    // Settings > Privacy > General and Settings > Notifications > Additional settings
-    Tweak {
-        id: "start_suggestions_off",
-        page: "debloat",
-        section: "Suggestions & ads",
-        name: "Disable App Suggestions in Start",
-        description: "Start no longer shows promoted apps from the Microsoft Store (Windows 10)",
-        key: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
-        values: &[
-            Setting { name: "SubscribedContent-338388Enabled", on: Dword(0), default: Some(Dword(1)) },
-            Setting { name: "SystemPaneSuggestionsEnabled", on: Dword(0), default: Some(Dword(1)) },
-        ],
-        effect: SignOut,
-        windows: Win10,
-    },
-    Tweak {
-        id: "start_recommendations_off",
-        page: "debloat",
-        section: "Suggestions & ads",
-        name: "Disable Start Recommendations",
-        description: "Start no longer recommends tips, shortcuts and new apps (Windows 11)",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        values: &[Setting { name: "Start_IrisRecommendations", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Win11,
-    },
-    Tweak {
-        id: "settings_suggestions_off",
-        page: "debloat",
-        section: "Suggestions & ads",
-        name: "Disable Suggestions in Settings",
-        description: "The Settings app no longer shows suggested content",
-        key: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
-        values: &[
-            Setting { name: "SubscribedContent-338393Enabled", on: Dword(0), default: Some(Dword(1)) },
-            Setting { name: "SubscribedContent-353694Enabled", on: Dword(0), default: Some(Dword(1)) },
-            Setting { name: "SubscribedContent-353696Enabled", on: Dword(0), default: Some(Dword(1)) },
-        ],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "windows_tips_off",
-        page: "debloat",
-        section: "Suggestions & ads",
-        name: "Disable Tips Notifications",
-        description: "No more \"tips and suggestions\" notifications while using Windows",
-        key: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
-        values: &[Setting { name: "SubscribedContent-338389Enabled", on: Dword(0), default: Some(Dword(1)) }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "lock_screen_tips_off",
-        page: "debloat",
-        section: "Suggestions & ads",
-        name: "Disable Lock Screen Tips",
-        description: "The lock screen no longer shows fun facts, tips and promotions",
-        key: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
-        values: &[
-            Setting { name: "RotatingLockScreenOverlayEnabled", on: Dword(0), default: Some(Dword(1)) },
-            Setting { name: "SubscribedContent-338387Enabled", on: Dword(0), default: Some(Dword(1)) },
-        ],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "silent_installs_off",
-        page: "debloat",
-        section: "Suggestions & ads",
-        name: "Stop Silent App Installs",
-        description: "Windows stops installing suggested apps in the background (doesn't remove ones already installed)",
-        key: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
-        values: &[Setting { name: "SilentInstalledAppsEnabled", on: Dword(0), default: Some(Dword(1)) }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "bing_search_off",
-        page: "debloat",
-        section: "Suggestions & ads",
-        name: "Disable Web Results in Start Search",
-        description: "Start menu search shows only local results, no Bing web results (mainly Windows 10; newer Windows 11 builds may ignore it)",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Search",
-        // missing = web results on
-        values: &[Setting { name: "BingSearchEnabled", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "advertising_id_off",
-        page: "debloat",
-        section: "Privacy",
-        name: "Disable Advertising ID",
-        description: "Apps can no longer use your advertising ID to show personalized ads",
-        key: r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
-        values: &[Setting { name: "Enabled", on: Dword(0), default: Some(Dword(1)) }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "tailored_experiences_off",
-        page: "debloat",
-        section: "Privacy",
-        name: "Disable Tailored Experiences",
-        description: "Microsoft stops using your diagnostic data for personalized tips and ads",
-        key: r"Software\Microsoft\Windows\CurrentVersion\Privacy",
-        values: &[Setting { name: "TailoredExperiencesWithDiagnosticDataEnabled", on: Dword(0), default: Some(Dword(1)) }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "feedback_prompts_off",
-        page: "debloat",
-        section: "Privacy",
-        name: "Disable Feedback Prompts",
-        description: "Windows stops asking you for feedback (Feedback frequency: Never)",
-        key: r"Software\Microsoft\Siuf\Rules",
-        values: &[Setting { name: "NumberOfSIUFInPeriod", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "game_dvr_master_off",
-        page: "debloat",
-        section: "Xbox Game Bar",
-        name: "Disable Game DVR",
-        description: "Turns off Game DVR, Windows' built-in game recording",
-        key: r"System\GameConfigStore",
-        values: &[Setting { name: "GameDVR_Enabled", on: Dword(0), default: Some(Dword(1)) }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "game_dvr_off", // older ID kept on purpose: backups.json is keyed by ID
-        page: "debloat",
-        section: "Xbox Game Bar",
-        name: "Disable Game Bar Capture",
-        description: "Turns off recording clips and screenshots with Xbox Game Bar",
-        key: r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
-        // doesn't exist until changed in Settings; missing = capture allowed
-        values: &[Setting { name: "AppCaptureEnabled", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-    Tweak {
-        id: "game_bar_tips_off",
-        page: "debloat",
-        section: "Xbox Game Bar",
-        name: "Disable Game Bar Tips",
-        description: "Game Bar no longer shows its tips panel when it opens",
-        key: r"Software\Microsoft\GameBar",
-        values: &[Setting { name: "ShowStartupPanel", on: Dword(0), default: None }],
-        effect: SignOut,
-        windows: Any,
-    },
-];
+use tweaks::*;
 
 // Everything the app remembers while running
 struct AppState {
     registry: Box<dyn Registry>,
+    system: Box<dyn System>,
     backups: Backups,
     backup_path: PathBuf, // where backups.json lives
     build: Option<u32>,   // Windows build number; None = unknown -> show every tweak
 }
+
+// What a tweak's backup holds: (slot, old value) pairs. A "slot" names one thing that was
+// changed, e.g. "MenuShowDelay" or "service:SysMain"; None = it didn't exist before.
+type Saved = Vec<(String, Option<RegValue>)>;
+
+const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
+
+// ───────────────────────────── slots ─────────────────────────────
+// Per-user registry values keep their plain value name as slot: that's what backups.json
+// has always used, so backups made by older versions of Easy Tweaks still work.
+fn reg_slot(hive: Hive, key: &str, name: &str) -> String {
+    match hive {
+        Hive::Cu => name.to_string(),
+        _ => format!("{}\\{}\\{}", hive, key, name),
+    }
+}
+
+fn service_key(name: &str) -> String {
+    format!("{}\\{}", SERVICES, name)
+}
+
+// The old value stored for `slot`. Outer None = no such slot in the backup.
+fn saved<'a>(saved: &'a Saved, slot: &str) -> Option<&'a Option<RegValue>> {
+    saved.iter().find(|(s, _)| s == slot).map(|(_, v)| v)
+}
+
+fn set_saved(saved: &mut Saved, slot: &str, value: Option<RegValue>) {
+    match saved.iter_mut().find(|(s, _)| s == slot) {
+        Some(entry) => entry.1 = value,
+        None => saved.push((slot.to_string(), value)),
+    }
+}
+
+// Writes `old` back: Some = write it, None = it didn't exist -> delete it
+fn put_back(reg: &mut dyn Registry, hive: Hive, key: &str, name: &str, old: &Option<RegValue>) -> Result<(), String> {
+    match old {
+        Some(v) => reg.write(hive, key, name, v),
+        None => reg.delete(hive, key, name),
+    }
+}
+
+// "plan,ac,dc" / "prev,created": several values in one slot, as text
+fn parts(v: Option<&Option<RegValue>>) -> Vec<String> {
+    match v {
+        Some(Some(RegValue::Sz(s))) => s.split(',').map(String::from).collect(),
+        _ => Vec::new(),
+    }
+}
+
+// ───────────────────── the four steps for each kind of change ─────────────────────
+
+// 1. Snapshot: what is there now, before we change anything
+fn snapshot(reg: &dyn Registry, sys: &dyn System, c: &Change) -> Result<Saved, String> {
+    Ok(match c {
+        Change::Reg { hive, key, name, .. } => vec![(reg_slot(*hive, key, name), reg.read(*hive, key, name)?)],
+        Change::EachSubkey { hive, parent, name, .. } => {
+            let mut out = Vec::new();
+            for sub in reg.subkeys(*hive, parent)? {
+                let key = format!("{}\\{}", parent, sub);
+                out.push((reg_slot(*hive, &key, name), reg.read(*hive, &key, name)?));
+            }
+            out
+        }
+        Change::Service { name, .. } => match reg.read(Hive::Lm, &service_key(name), "Start")? {
+            Some(v) => vec![(format!("service:{}", name), Some(v))],
+            None => return Err(format!("The {} service isn't installed on this PC", name)),
+        },
+        Change::Task { path } => {
+            let state = sys.task_enabled(path)?.map(|on| RegValue::Dword(on as u32));
+            vec![(format!("task:{}", path), state)]
+        }
+        Change::Power { group, setting, .. } => {
+            let plan = sys.active_plan()?;
+            let (ac, dc) = sys.power(&plan, group, setting)?;
+            vec![(format!("power:{}", setting), Some(RegValue::Sz(format!("{},{},{}", plan, ac, dc))))]
+        }
+        Change::UltimatePlan => vec![("plan".into(), Some(RegValue::Sz(sys.active_plan()?)))],
+        Change::Sys { setting, .. } => vec![(format!("sys:{:?}", setting), Some(RegValue::Dword(sys.get(*setting)?)))],
+    })
+}
+
+// 2. Write the tweak's value. `backup` is mutable for UltimatePlan only: the new plan's
+//    GUID is only known after it's created, and revert needs it to delete the plan again.
+fn write_on(reg: &mut dyn Registry, sys: &mut dyn System, c: &Change, backup: &mut Saved) -> Result<(), String> {
+    match c {
+        Change::Reg { hive, key, name, on, .. } => reg.write(*hive, key, name, &on.to_reg()),
+        Change::EachSubkey { hive, parent, name, on } => {
+            for sub in reg.subkeys(*hive, parent)? {
+                reg.write(*hive, &format!("{}\\{}", parent, sub), name, &on.to_reg())?;
+            }
+            Ok(())
+        }
+        Change::Service { name, start, .. } => {
+            reg.write(Hive::Lm, &service_key(name), "Start", &RegValue::Dword(*start))?;
+            if *start == 4 {
+                // Best effort: stopping now means the change works before a restart too
+                let _ = sys.stop_service(name);
+            }
+            Ok(())
+        }
+        Change::Task { path } => match sys.task_enabled(path)? {
+            Some(_) => sys.set_task(path, false),
+            None => Ok(()), // not on this PC: nothing to disable
+        },
+        Change::Power { group, setting, ac, dc } => {
+            let plan = sys.active_plan()?;
+            let (_, current_dc) = sys.power(&plan, group, setting)?;
+            sys.set_power(&plan, group, setting, *ac, dc.unwrap_or(current_dc))
+        }
+        Change::UltimatePlan => {
+            let p = parts(saved(backup, "plan"));
+            let prev = p.first().cloned().unwrap_or_else(|| BALANCED.into());
+            // Already created one earlier (backup kept after a failed revert)? Reuse it.
+            let created = match p.get(1) {
+                Some(g) if sys.plan_exists(g)? => g.clone(),
+                _ => sys.duplicate_plan(ULTIMATE_TEMPLATE)?,
+            };
+            set_saved(backup, "plan", Some(RegValue::Sz(format!("{},{}", prev, created))));
+            sys.set_active_plan(&created)
+        }
+        Change::Sys { setting, on, .. } => sys.set(*setting, *on),
+    }
+}
+
+// 3. Is the tweak's value there right now? (errors count as "no")
+fn is_on(reg: &dyn Registry, sys: &dyn System, c: &Change, backup: Option<&Saved>) -> bool {
+    let check = || -> Result<bool, String> {
+        Ok(match c {
+            Change::Reg { hive, key, name, on, .. } => reg.read(*hive, key, name)? == Some(on.to_reg()),
+            Change::EachSubkey { hive, parent, name, on } => {
+                let mut all = true;
+                for sub in reg.subkeys(*hive, parent)? {
+                    all &= reg.read(*hive, &format!("{}\\{}", parent, sub), name)? == Some(on.to_reg());
+                }
+                all
+            }
+            Change::Service { name, start, .. } => {
+                reg.read(Hive::Lm, &service_key(name), "Start")? == Some(RegValue::Dword(*start))
+            }
+            // A task that doesn't exist counts as done
+            Change::Task { path } => sys.task_enabled(path)? != Some(true),
+            Change::Power { group, setting, ac, dc } => {
+                let (cur_ac, cur_dc) = sys.power(&sys.active_plan()?, group, setting)?;
+                cur_ac == *ac && dc.is_none_or(|d| d == cur_dc)
+            }
+            Change::UltimatePlan => {
+                let active = sys.active_plan()?;
+                let created = backup.map(|b| parts(saved(b, "plan"))).and_then(|p| p.get(1).cloned());
+                active == ULTIMATE_TEMPLATE || created.as_deref() == Some(active.as_str())
+            }
+            Change::Sys { setting, on, .. } => sys.get(*setting)? == *on,
+        })
+    };
+    check().unwrap_or(false)
+}
+
+// 4. Put back what the backup says. Slots missing from the backup are left alone.
+fn restore(reg: &mut dyn Registry, sys: &mut dyn System, c: &Change, backup: &Saved) -> Result<(), String> {
+    match c {
+        Change::Reg { hive, key, name, .. } => match saved(backup, &reg_slot(*hive, key, name)) {
+            Some(old) => put_back(reg, *hive, key, name, old),
+            None => Ok(()),
+        },
+        Change::EachSubkey { hive, parent, name, .. } => {
+            for sub in reg.subkeys(*hive, parent)? {
+                let key = format!("{}\\{}", parent, sub);
+                if let Some(old) = saved(backup, &reg_slot(*hive, &key, name)) {
+                    put_back(reg, *hive, &key, name, old)?;
+                }
+            }
+            Ok(())
+        }
+        Change::Service { name, .. } => match saved(backup, &format!("service:{}", name)) {
+            Some(Some(RegValue::Dword(start))) => {
+                reg.write(Hive::Lm, &service_key(name), "Start", &RegValue::Dword(*start))?;
+                if *start == 2 {
+                    let _ = sys.start_service(name); // best effort, it starts at boot anyway
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        Change::Task { path } => match saved(backup, &format!("task:{}", path)) {
+            Some(Some(RegValue::Dword(1))) => sys.set_task(path, true),
+            _ => Ok(()), // was disabled already, or doesn't exist
+        },
+        Change::Power { group, setting, .. } => {
+            let p = parts(saved(backup, &format!("power:{}", setting)));
+            if let [plan, ac, dc] = &p[..] {
+                let num = |s: &str| s.parse::<u32>().map_err(|_| format!("Bad power backup: {:?}", p));
+                // The plan may be gone (e.g. Ultimate Performance reverted first): nothing to restore
+                if sys.plan_exists(plan)? {
+                    sys.set_power(plan, group, setting, num(ac)?, num(dc)?)?;
+                }
+            }
+            Ok(())
+        }
+        Change::UltimatePlan => {
+            let p = parts(saved(backup, "plan"));
+            let prev = match p.first() {
+                Some(g) if sys.plan_exists(g)? => g.clone(),
+                _ => BALANCED.to_string(),
+            };
+            sys.set_active_plan(&prev)?;
+            if let Some(created) = p.get(1) {
+                if sys.plan_exists(created)? {
+                    sys.delete_plan(created)?;
+                }
+            }
+            Ok(())
+        }
+        Change::Sys { setting, .. } => match saved(backup, &format!("sys:{:?}", setting)) {
+            Some(Some(RegValue::Dword(n))) => sys.set(*setting, *n),
+            _ => Ok(()),
+        },
+    }
+}
+
+// Revert without a backup (normally impossible: the toggle is only on when there is one,
+// but backups.json could have been deleted). Windows defaults are the safest fallback.
+fn restore_default(reg: &mut dyn Registry, sys: &mut dyn System, c: &Change) -> Result<(), String> {
+    match c {
+        Change::Reg { hive, key, name, default, .. } => {
+            put_back(reg, *hive, key, name, &default.as_ref().map(Value::to_reg))
+        }
+        Change::EachSubkey { hive, parent, name, .. } => {
+            for sub in reg.subkeys(*hive, parent)? {
+                reg.delete(*hive, &format!("{}\\{}", parent, sub), name)?;
+            }
+            Ok(())
+        }
+        Change::Service { name, default, .. } => {
+            reg.write(Hive::Lm, &service_key(name), "Start", &RegValue::Dword(*default))
+        }
+        Change::Task { path } => match sys.task_enabled(path)? {
+            Some(_) => sys.set_task(path, true),
+            None => Ok(()),
+        },
+        // The plan's own default isn't known: leave the setting as it is
+        Change::Power { .. } => Ok(()),
+        Change::UltimatePlan => sys.set_active_plan(BALANCED),
+        Change::Sys { setting, default, .. } => sys.set(*setting, *default),
+    }
+}
+
+// ───────────────────────────── tweaks ─────────────────────────────
 
 // Does this tweak do something on this Windows version?
 fn fits(tweak: &Tweak, build: Option<u32>) -> bool {
@@ -483,36 +282,43 @@ fn fits(tweak: &Tweak, build: Option<u32>) -> bool {
     }
 }
 
-// Shown if it fits this Windows, or if we changed it (so it can always be reverted,
+// Can it be applied on this PC? Services must be installed; at least one task must exist.
+fn available(s: &AppState, tweak: &Tweak) -> bool {
+    let tasks: Vec<&str> = tweak
+        .changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Task { path } => Some(*path),
+            _ => None,
+        })
+        .collect();
+    let services_ok = tweak.changes.iter().all(|c| match c {
+        Change::Service { name, .. } => matches!(s.registry.read(Hive::Lm, &service_key(name), "Start"), Ok(Some(_))),
+        _ => true,
+    });
+    let tasks_ok = tasks.is_empty() || tasks.iter().any(|t| matches!(s.system.task_enabled(t), Ok(Some(_))));
+    services_ok && tasks_ok
+}
+
+// Shown if it fits this PC, or if we changed it (so it can always be reverted,
 // e.g. after an upgrade from Windows 10 to 11)
 fn visible(s: &AppState, tweak: &Tweak) -> bool {
-    fits(tweak, s.build) || s.backups.contains_key(tweak.id)
+    (fits(tweak, s.build) && available(s, tweak)) || s.backups.contains_key(tweak.id)
 }
 
 fn find_tweak(id: &str) -> Result<&'static Tweak, String> {
-    TWEAKS
-        .iter()
-        .find(|t| t.id == id)
-        .ok_or(format!("Unknown tweak: {}", id))
+    TWEAKS.iter().find(|t| t.id == id).ok_or(format!("Unknown tweak: {}", id))
 }
 
-// Does the registry currently hold the tweak's values? (no matter who set them)
-fn values_set(tweak: &Tweak, registry: &dyn Registry) -> bool {
-    tweak
-        .values
-        .iter()
-        .all(|v| registry.read(tweak.key, v.name) == Ok(Some(v.on.to_reg())))
+// Does the PC currently have all of the tweak's values? (no matter who set them)
+fn values_set(s: &AppState, tweak: &Tweak) -> bool {
+    let backup = s.backups.get(tweak.id);
+    tweak.changes.iter().all(|c| is_on(s.registry.as_ref(), s.system.as_ref(), c, backup))
 }
 
-// Put backed-up values back. None = the value didn't exist before -> delete it.
-fn restore(registry: &mut dyn Registry, key: &str, old: &[(String, Option<RegValue>)]) -> Result<(), String> {
-    for (name, value) in old {
-        match value {
-            Some(v) => registry.write(key, name, v)?,
-            None => registry.delete(key, name)?,
-        }
-    }
-    Ok(())
+// Needs admin = touches anything outside the user's own registry (HKCU)
+fn needs_admin(tweak: &Tweak) -> bool {
+    !tweak.changes.iter().all(|c| matches!(c, Change::Reg { hive: Hive::Cu, .. }))
 }
 
 // Make the change take effect right away, using the values now in the registry
@@ -521,12 +327,16 @@ fn restore(registry: &mut dyn Registry, key: &str, old: &[(String, Option<RegVal
 fn push_live(tweak: &Tweak, registry: &dyn Registry) {
     let Now(live) = tweak.effect else { return };
     let numbers = tweak
-        .values
+        .changes
         .iter()
-        .map(|v| match registry.read(tweak.key, v.name)? {
+        .filter_map(|c| match c {
+            Change::Reg { hive, key, name, .. } => Some((*hive, *key, *name)),
+            _ => None,
+        })
+        .map(|(hive, key, name)| match registry.read(hive, key, name)? {
             Some(RegValue::Dword(n)) => Ok(n),
-            Some(RegValue::Sz(s)) => s.parse().map_err(|_| format!("{} is not a number: {:?}", v.name, s)),
-            None => Err(format!("{} is missing", v.name)),
+            Some(RegValue::Sz(s)) => s.parse().map_err(|_| format!("{} is not a number: {:?}", name, s)),
+            _ => Err(format!("{} is missing or not a number", name)),
         })
         .collect::<Result<Vec<u32>, String>>();
     if let Err(e) = numbers.and_then(|n| live::push(live, &n)) {
@@ -534,7 +344,7 @@ fn push_live(tweak: &Tweak, registry: &dyn Registry) {
     }
 }
 
-// What the frontend gets for each row (serde turns it into JSON)
+// What the frontend gets for each card (serde turns it into JSON)
 #[derive(serde::Serialize)]
 struct TweakInfo {
     id: &'static str,
@@ -543,11 +353,22 @@ struct TweakInfo {
     description: &'static str,
     applied: bool,     // Easy Tweaks turned it on (has a backup) -> toggle on
     already_set: bool, // Windows already has these values, but not from us -> toggle off + note
-    effect: &'static str, // "now" | "explorer" | "signout"
+    effect: &'static str, // "now" | "explorer" | "app" | "signout"
+    admin: bool,          // system-wide (HKLM, services, power...) instead of only this user
+    warning: Option<&'static str>,
+}
+
+fn effect_name(e: Effect) -> &'static str {
+    match e {
+        Now(_) | Instant => "now",
+        Explorer => "explorer",
+        App => "app",
+        SignOut => "signout",
+    }
 }
 
 fn info(s: &AppState, tweak: &'static Tweak) -> TweakInfo {
-    let set = values_set(tweak, s.registry.as_ref());
+    let set = values_set(s, tweak);
     let ours = s.backups.contains_key(tweak.id);
     TweakInfo {
         id: tweak.id,
@@ -556,35 +377,34 @@ fn info(s: &AppState, tweak: &'static Tweak) -> TweakInfo {
         description: tweak.description,
         applied: set && ours,
         already_set: set && !ours,
-        effect: match tweak.effect {
-            Now(_) => "now",
-            Explorer => "explorer",
-            SignOut => "signout",
-        },
+        effect: effect_name(tweak.effect),
+        admin: needs_admin(tweak),
+        warning: tweak.warning,
     }
 }
 
-#[tauri::command]
-fn list_tweaks(page: &str, state: tauri::State<Mutex<AppState>>) -> Vec<TweakInfo> {
-    let s = state.lock().unwrap();
-    TWEAKS
-        .iter()
-        .filter(|t| t.page == page && visible(&s, t))
-        .map(|t| info(&s, t))
-        .collect()
+fn check_guard(s: &AppState, tweak: &Tweak) -> Result<(), String> {
+    match tweak.guard {
+        Some(Guard::BitLockerOff) => match s.system.bitlocker_on() {
+            Ok(false) => Ok(()),
+            Ok(true) => Err("BitLocker protects a drive on this PC, so its service must stay on".into()),
+            Err(e) => Err(format!("Couldn't check BitLocker, so nothing was changed: {}", e)),
+        },
+        None => Ok(()),
+    }
 }
 
 // Turn a tweak on. Plain function (no Tauri types), so it can be tested on its own.
 fn apply(s: &mut AppState, tweak: &Tweak) -> Result<(), String> {
-    // 1. Back up the old values (only the first time) and save them to disk.
-    //    This happens BEFORE touching the registry: if saving fails, nothing is changed.
+    check_guard(s, tweak)?;
+
+    // 1. Back up the old state (only the first time) and save it to disk.
+    //    This happens BEFORE changing anything: if saving fails, nothing is changed.
     if !s.backups.contains_key(tweak.id) {
-        // collect() into a Result stops at the first read error (`?` returns it)
-        let old = tweak
-            .values
-            .iter()
-            .map(|v| Ok((v.name.to_string(), s.registry.read(tweak.key, v.name)?)))
-            .collect::<Result<Vec<_>, String>>()?;
+        let mut old = Saved::new();
+        for c in tweak.changes {
+            old.extend(snapshot(s.registry.as_ref(), s.system.as_ref(), c)?);
+        }
         s.backups.insert(tweak.id.to_string(), old);
         if let Err(e) = backups::save(&s.backup_path, &s.backups) {
             s.backups.remove(tweak.id); // keep memory in sync with the file
@@ -592,13 +412,23 @@ fn apply(s: &mut AppState, tweak: &Tweak) -> Result<(), String> {
         }
     }
 
-    // 2. Write the new values. If one fails halfway (e.g. access denied),
-    //    undo the ones already written so the tweak isn't left half-applied.
-    for v in tweak.values {
-        if let Err(e) = s.registry.write(tweak.key, v.name, &v.on.to_reg()) {
-            let _ = restore(s.registry.as_mut(), tweak.key, &s.backups[tweak.id]);
+    // 2. Make the changes. If one fails halfway (e.g. access denied), undo the ones
+    //    already made so the tweak isn't left half-applied.
+    //    Destructuring borrows the registry, the system and the backup separately.
+    let AppState { registry, system, backups, backup_path, .. } = s;
+    let mut backup = backups[tweak.id].clone();
+    for (i, c) in tweak.changes.iter().enumerate() {
+        if let Err(e) = write_on(registry.as_mut(), system.as_mut(), c, &mut backup) {
+            for done in tweak.changes[..=i].iter().rev() {
+                let _ = restore(registry.as_mut(), system.as_mut(), done, &backup);
+            }
             return Err(e);
         }
+    }
+    // UltimatePlan added the new plan's GUID: save it, revert needs it
+    if backups[tweak.id] != backup {
+        backups.insert(tweak.id.to_string(), backup);
+        backups::save(backup_path, backups)?;
     }
 
     // 3. Make it take effect now
@@ -608,19 +438,19 @@ fn apply(s: &mut AppState, tweak: &Tweak) -> Result<(), String> {
 
 // Turn a tweak off
 fn revert(s: &mut AppState, tweak: &Tweak) -> Result<(), String> {
-    // 1. Restore the registry. If this fails, the backup is kept so you can try again.
-    match s.backups.get(tweak.id) {
+    // 1. Undo the changes in reverse order. If this fails, the backup is kept so you can try again.
+    let AppState { registry, system, backups, .. } = s;
+    match backups.get(tweak.id) {
         // Normal case: put back exactly what was there before the app changed it
-        Some(old) => restore(s.registry.as_mut(), tweak.key, old)?,
-        // No backup: normally can't happen (the toggle is only on when there is one),
-        // but if backups.json got deleted, Windows defaults are the safest fallback.
+        Some(old) => {
+            for c in tweak.changes.iter().rev() {
+                restore(registry.as_mut(), system.as_mut(), c, old)?;
+            }
+        }
         None => {
-            let defaults: Vec<(String, Option<RegValue>)> = tweak
-                .values
-                .iter()
-                .map(|v| (v.name.to_string(), v.default.as_ref().map(Value::to_reg)))
-                .collect();
-            restore(s.registry.as_mut(), tweak.key, &defaults)?
+            for c in tweak.changes.iter().rev() {
+                restore_default(registry.as_mut(), system.as_mut(), c)?;
+            }
         }
     }
     push_live(tweak, s.registry.as_ref());
@@ -632,26 +462,40 @@ fn revert(s: &mut AppState, tweak: &Tweak) -> Result<(), String> {
     Ok(())
 }
 
-// For the Dashboard: how many tweaks Easy Tweaks has turned on
+// ───────────────────────────── commands ─────────────────────────────
+// The commands React calls. `async` runs them on a background thread: some run
+// powercfg or PowerShell (up to a few seconds), and the window must stay responsive.
+
+#[tauri::command(async)]
+fn list_tweaks(page: &str, state: tauri::State<Mutex<AppState>>) -> Vec<TweakInfo> {
+    let s = state.lock().unwrap();
+    TWEAKS
+        .iter()
+        .filter(|t| t.page == page && visible(&s, t))
+        .map(|t| info(&s, t))
+        .collect()
+}
+
+// For the Dashboard: how many tweaks Easy Tweaks has turned on.
+// Counts backups instead of checking every tweak, which would run several slow commands.
 #[derive(serde::Serialize)]
 struct TweakSummary {
     applied: usize,
     total: usize,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tweak_summary(state: tauri::State<Mutex<AppState>>) -> TweakSummary {
     let s = state.lock().unwrap();
-    let shown = TWEAKS.iter().filter(|t| visible(&s, t));
+    let shown: Vec<_> = TWEAKS.iter().filter(|t| visible(&s, t)).collect();
     TweakSummary {
-        applied: shown.clone().filter(|t| info(&s, t).applied).count(),
-        total: shown.count(),
+        applied: shown.iter().filter(|t| s.backups.contains_key(t.id)).count(),
+        total: shown.len(),
     }
 }
 
-// The commands React calls. They lock the state, hand over to apply/revert,
-// and return the tweak's new state so the row shows what Rust sees.
-#[tauri::command]
+// Apply/revert return the tweak's new state so the card shows what Rust sees
+#[tauri::command(async)]
 fn apply_tweak(id: &str, state: tauri::State<Mutex<AppState>>) -> Result<TweakInfo, String> {
     let tweak = find_tweak(id)?;
     let mut s = state.lock().unwrap();
@@ -659,7 +503,7 @@ fn apply_tweak(id: &str, state: tauri::State<Mutex<AppState>>) -> Result<TweakIn
     Ok(info(&s, tweak))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn revert_tweak(id: &str, state: tauri::State<Mutex<AppState>>) -> Result<TweakInfo, String> {
     let tweak = find_tweak(id)?;
     let mut s = state.lock().unwrap();
@@ -667,12 +511,55 @@ fn revert_tweak(id: &str, state: tauri::State<Mutex<AppState>>) -> Result<TweakI
     Ok(info(&s, tweak))
 }
 
-// Restarts explorer.exe. Takes a few seconds, so `async` runs it on a background
-// thread instead of the main one (the window keeps responding meanwhile).
+// Restarts explorer.exe. Takes a few seconds, so it runs on a background thread.
 #[tauri::command(async)]
 fn restart_explorer() -> Result<(), String> {
     explorer::restart()
 }
+
+// Built-in apps (one-off removal, see APPS in tweaks.rs)
+#[derive(serde::Serialize)]
+struct AppInfo {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    installed: bool,
+}
+
+fn app_info(app: &'static StoreApp, installed: &[String]) -> AppInfo {
+    AppInfo {
+        id: app.id,
+        name: app.name,
+        description: app.description,
+        installed: app.packages.iter().any(|p| installed.iter().any(|i| i == p)),
+    }
+}
+
+#[tauri::command(async)]
+fn list_apps(state: tauri::State<Mutex<AppState>>) -> Result<Vec<AppInfo>, String> {
+    let s = state.lock().unwrap();
+    let installed = s.system.installed_apps()?;
+    Ok(APPS.iter().map(|a| app_info(a, &installed)).collect())
+}
+
+// The frontend only sends an id; the package names come from APPS, never from the UI
+#[tauri::command(async)]
+fn remove_app(id: &str, state: tauri::State<Mutex<AppState>>) -> Result<AppInfo, String> {
+    let app = APPS.iter().find(|a| a.id == id).ok_or(format!("Unknown app: {}", id))?;
+    let mut s = state.lock().unwrap();
+    let installed = s.system.installed_apps()?;
+    for package in app.packages.iter().filter(|p| installed.iter().any(|i| i == *p)) {
+        s.system.remove_app(package)?;
+    }
+    Ok(app_info(app, &s.system.installed_apps()?))
+}
+
+#[tauri::command(async)]
+fn open_startup_apps(state: tauri::State<Mutex<AppState>>) -> Result<(), String> {
+    state.lock().unwrap().system.open_startup_apps()
+}
+
+// ───────────────────────────── startup ─────────────────────────────
 
 // Windows build number, e.g. 19045 (Windows 10 22H2) or 22631 (Windows 11 23H2).
 // sysinfo reads it from HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\CurrentBuildNumber.
@@ -689,27 +576,56 @@ fn windows_build() -> Option<u32> {
     Some(fake.unwrap_or(22631))
 }
 
-// Pick the registry at compile time: the real one on Windows, the fake one everywhere else
+// Pick the real registry/system at compile time on Windows, the fakes everywhere else
 #[cfg(windows)]
-fn make_registry() -> Box<dyn Registry> {
-    Box::new(windows_registry::WindowsRegistry)
+fn make_backends() -> (Box<dyn Registry>, Box<dyn System>) {
+    (Box::new(windows_registry::WindowsRegistry), Box::new(windows_system::WindowsSystem))
 }
 
 #[cfg(not(windows))]
-fn make_registry() -> Box<dyn Registry> {
-    Box::new(fake_registry())
+fn make_backends() -> (Box<dyn Registry>, Box<dyn System>) {
+    (Box::new(fake_registry()), Box::new(fake_system()))
 }
 
-// The fake starts with the Windows defaults of every tweak, like a fresh install.
+// The fake registry starts like a fresh install: every tweak's Windows default,
+// every service's default startup type, and one network adapter (for nagle_off).
 // Also used by the tests (on Windows too).
 #[cfg(any(not(windows), test))]
 fn fake_registry() -> registry::FakeRegistry {
-    let defaults = TWEAKS.iter().flat_map(|t| {
-        t.values
-            .iter()
-            .filter_map(move |v| Some((t.key, v.name, v.default.as_ref()?.to_reg())))
-    });
+    let adapter = format!(r"{}\{{00000000-0000-0000-0000-000000000001}}", r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces");
+    let service_keys: Vec<(String, u32)> = TWEAKS
+        .iter()
+        .flat_map(|t| t.changes)
+        .filter_map(|c| match c {
+            Change::Service { name, default, .. } => Some((service_key(name), *default)),
+            _ => None,
+        })
+        .collect();
+    let mut defaults: Vec<(Hive, &str, &str, RegValue)> = TWEAKS
+        .iter()
+        .flat_map(|t| t.changes)
+        .filter_map(|c| match c {
+            Change::Reg { hive, key, name, default: Some(d), .. } => Some((*hive, *key, *name, d.to_reg())),
+            _ => None,
+        })
+        .collect();
+    defaults.extend(service_keys.iter().map(|(k, d)| (Hive::Lm, k.as_str(), "Start", RegValue::Dword(*d))));
+    defaults.push((Hive::Lm, adapter.as_str(), "EnableDHCP", RegValue::Dword(1)));
     registry::FakeRegistry::new(defaults)
+}
+
+#[cfg(any(not(windows), test))]
+fn fake_system() -> system::FakeSystem {
+    let tasks: Vec<&str> = TWEAKS
+        .iter()
+        .flat_map(|t| t.changes)
+        .filter_map(|c| match c {
+            Change::Task { path } => Some(*path),
+            _ => None,
+        })
+        .collect();
+    let apps: Vec<&str> = APPS.iter().flat_map(|a| a.packages.iter().copied()).collect();
+    system::FakeSystem::new(&tasks, &apps)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -724,8 +640,10 @@ pub fn run() {
             println!("[backups] using {}", backup_path.display());
             let build = windows_build();
             println!("[windows] build {:?}", build);
+            let (registry, system) = make_backends();
             let state = AppState {
-                registry: make_registry(),
+                registry,
+                system,
                 backups: backups::load(&backup_path),
                 backup_path,
                 build,
@@ -739,41 +657,66 @@ pub fn run() {
             revert_tweak,
             tweak_summary,
             restart_explorer,
+            list_apps,
+            remove_app,
+            open_startup_apps,
             stats::live_stats,
             stats::system_info
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    // A fresh state with the fake registry and its own backups.json in the temp folder
+    // A fresh state with the fakes and its own backups.json in the temp folder
     fn state(test: &str, build: Option<u32>) -> AppState {
         let backup_path = std::env::temp_dir().join(format!("easy-tweaks-{}-{}.json", test, std::process::id()));
         let _ = std::fs::remove_file(&backup_path);
-        AppState { registry: Box::new(fake_registry()), backups: Backups::new(), backup_path, build }
+        AppState {
+            registry: Box::new(fake_registry()),
+            system: Box::new(fake_system()),
+            backups: Backups::new(),
+            backup_path,
+            build,
+        }
+    }
+
+    // Every slot a tweak would back up, in a fresh fake PC
+    fn slots(s: &AppState, t: &Tweak) -> Vec<String> {
+        t.changes
+            .iter()
+            .flat_map(|c| snapshot(s.registry.as_ref(), s.system.as_ref(), c).unwrap())
+            .map(|(slot, _)| slot)
+            .collect()
     }
 
     #[test]
     fn tweak_table_is_valid() {
+        let s = state("table", None);
         let mut ids = HashSet::new();
         for t in TWEAKS {
             assert!(ids.insert(t.id), "duplicate id {}", t.id);
-            assert!(["input", "visual", "windows", "debloat"].contains(&t.page), "{}: bad page", t.id);
-            // backups.json stores values by name, so names must be unique within a tweak
-            let names: HashSet<_> = t.values.iter().map(|v| v.name).collect();
-            assert_eq!(names.len(), t.values.len(), "{}: duplicate value name", t.id);
+            assert!(PAGES.contains(&t.page), "{}: bad page", t.id);
+            assert!(!t.changes.is_empty() && !t.name.is_empty() && !t.description.is_empty(), "{}: empty field", t.id);
+            // backups.json stores old values by slot, so slots must be unique within a tweak
+            let all = slots(&s, t);
+            let unique: HashSet<_> = all.iter().collect();
+            assert_eq!(unique.len(), all.len(), "{}: duplicate slot in {:?}", t.id, all);
             // Live tweaks: push_live needs the right number of values, all numbers
             if let Now(live) = t.effect {
-                let expected = if matches!(live, Live::Mouse) { 3 } else { 1 };
-                assert_eq!(t.values.len(), expected, "{}: wrong value count for {:?}", t.id, live);
-                for v in t.values {
-                    for value in [Some(&v.on), v.default.as_ref()].into_iter().flatten() {
+                let expected = if matches!(live, live::Live::Mouse) { 3 } else { 1 };
+                assert_eq!(t.changes.len(), expected, "{}: wrong value count for {:?}", t.id, live);
+                for c in t.changes {
+                    let Change::Reg { hive: Hive::Cu, on, default, .. } = c else {
+                        panic!("{}: live tweaks must only change per-user registry values", t.id)
+                    };
+                    for value in [Some(on), default.as_ref()].into_iter().flatten() {
                         if let Sz(text) = value {
-                            assert!(text.parse::<u32>().is_ok(), "{}: {} is not a number", t.id, v.name);
+                            assert!(text.parse::<u32>().is_ok(), "{}: {} is not a number", t.id, text);
                         }
                     }
                 }
@@ -781,23 +724,73 @@ mod tests {
         }
     }
 
-    // Uses a tweak that isn't `Now`, so on Windows CI no real setting is pushed
+    // Older versions of Easy Tweaks saved per-user values by their plain name.
+    // Those backups must still revert correctly.
     #[test]
-    fn apply_then_revert_restores_old_values() {
-        let mut s = state("cycle", None);
-        let ext = find_tweak("show_file_extensions").unwrap(); // default exists: HideFileExt = 1
-        let bing = find_tweak("bing_search_off").unwrap(); // default missing
+    fn old_backups_still_work() {
+        let mut s = state("old-backup", None);
+        let menu = find_tweak("menu_delay_off").unwrap();
+        s.registry.write(Hive::Cu, r"Control Panel\Desktop", "MenuShowDelay", &RegValue::Sz("0".into())).unwrap();
+        let old: Backups = serde_json::from_str(r#"{"menu_delay_off": [["MenuShowDelay", "250"]]}"#).unwrap();
+        s.backups = old;
+        assert!(info(&s, menu).applied);
+        revert(&mut s, menu).unwrap();
+        assert_eq!(s.registry.read(Hive::Cu, r"Control Panel\Desktop", "MenuShowDelay"), Ok(Some(RegValue::Sz("250".into()))));
+        let _ = std::fs::remove_file(&s.backup_path);
+    }
 
-        apply(&mut s, ext).unwrap();
-        apply(&mut s, bing).unwrap();
-        assert!(info(&s, ext).applied && info(&s, bing).applied);
-        assert_eq!(s.registry.read(ext.key, "HideFileExt"), Ok(Some(RegValue::Dword(0))));
+    // Every tweak that doesn't push into the live session: apply it, check it shows as
+    // applied, revert it, and check the fake PC is exactly as before. (Now tweaks are
+    // skipped so the Windows CI machine's real mouse/keyboard settings never change.)
+    #[test]
+    fn every_tweak_applies_and_reverts_cleanly() {
+        let mut s = state("all", None);
+        for t in TWEAKS.iter().filter(|t| !matches!(t.effect, Now(_))) {
+            // Everything this tweak touches, as (slot, value) pairs
+            let state_of = |s: &AppState| -> Saved {
+                t.changes.iter().flat_map(|c| snapshot(s.registry.as_ref(), s.system.as_ref(), c).unwrap()).collect()
+            };
+            let before = state_of(&s);
+            let was_set = values_set(&s, t);
 
-        revert(&mut s, ext).unwrap();
-        revert(&mut s, bing).unwrap();
-        assert_eq!(s.registry.read(ext.key, "HideFileExt"), Ok(Some(RegValue::Dword(1))));
-        assert_eq!(s.registry.read(bing.key, "BingSearchEnabled"), Ok(None)); // deleted again
-        assert!(s.backups.is_empty());
+            apply(&mut s, t).unwrap_or_else(|e| panic!("{}: apply failed: {}", t.id, e));
+            assert!(info(&s, t).applied, "{}: not shown as applied", t.id);
+            revert(&mut s, t).unwrap_or_else(|e| panic!("{}: revert failed: {}", t.id, e));
+
+            let after = state_of(&s);
+            assert_eq!(before, after, "{}: revert didn't restore the old state", t.id);
+            assert_eq!(values_set(&s, t), was_set, "{}", t.id);
+            assert!(!s.backups.contains_key(t.id), "{}: backup not removed", t.id);
+        }
+        let _ = std::fs::remove_file(&s.backup_path);
+    }
+
+    #[test]
+    fn ultimate_plan_is_created_and_deleted_again() {
+        let mut s = state("plan", None);
+        let t = find_tweak("ultimate_performance_plan").unwrap();
+        apply(&mut s, t).unwrap();
+        let created = s.system.active_plan().unwrap();
+        assert_ne!(created, BALANCED);
+        // Power settings now change the new plan, and revert puts them back
+        let usb = find_tweak("usb_suspend_off").unwrap();
+        apply(&mut s, usb).unwrap();
+        revert(&mut s, usb).unwrap();
+        revert(&mut s, t).unwrap();
+        assert_eq!(s.system.active_plan().unwrap(), BALANCED);
+        assert!(!s.system.plan_exists(&created).unwrap());
+        let _ = std::fs::remove_file(&s.backup_path);
+    }
+
+    #[test]
+    fn missing_service_hides_the_tweak() {
+        let mut s = state("service", None);
+        let t = find_tweak("fax_off").unwrap();
+        assert!(visible(&s, t));
+        s.registry.delete(Hive::Lm, &service_key("Fax"), "Start").unwrap();
+        assert!(!visible(&s, t));
+        assert!(apply(&mut s, t).is_err()); // and applying it anyway changes nothing
+        assert!(!s.backups.contains_key(t.id));
         let _ = std::fs::remove_file(&s.backup_path);
     }
 
@@ -823,5 +816,59 @@ mod tests {
         s.build = Some(22631);
         assert!(visible(&s, win10));
         let _ = std::fs::remove_file(&s.backup_path);
+    }
+
+    // The browser preview (src/mock.ts) reads the tweak table from src/mock-tweaks.json.
+    // This test keeps that file in sync with TWEAKS: if it fails, run
+    //   UPDATE_MOCK=1 cargo test
+    // in src-tauri and commit the updated JSON.
+    #[test]
+    fn mock_data_is_current() {
+        #[derive(serde::Serialize)]
+        struct MockTweak {
+            id: &'static str,
+            page: &'static str,
+            section: &'static str,
+            name: &'static str,
+            description: &'static str,
+            effect: &'static str,
+            windows: &'static str,
+            admin: bool,
+            warning: Option<&'static str>,
+        }
+        #[derive(serde::Serialize)]
+        struct MockApp {
+            id: &'static str,
+            name: &'static str,
+            description: &'static str,
+        }
+        let tweaks: Vec<MockTweak> = TWEAKS
+            .iter()
+            .map(|t| MockTweak {
+                id: t.id,
+                page: t.page,
+                section: t.section,
+                name: t.name,
+                description: t.description,
+                effect: effect_name(t.effect),
+                windows: match t.windows {
+                    Any => "any",
+                    Win10 => "win10",
+                    Win11 => "win11",
+                },
+                admin: needs_admin(t),
+                warning: t.warning,
+            })
+            .collect();
+        let apps: Vec<MockApp> = APPS.iter().map(|a| MockApp { id: a.id, name: a.name, description: a.description }).collect();
+        let json = serde_json::to_string_pretty(&serde_json::json!({ "tweaks": tweaks, "apps": apps })).unwrap() + "\n";
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/mock-tweaks.json");
+        if std::env::var("UPDATE_MOCK").is_ok() {
+            std::fs::write(path, &json).unwrap();
+        }
+        // Git on Windows may check the file out with \r\n line endings
+        let current = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+        assert!(current == json, "src/mock-tweaks.json is outdated: run `UPDATE_MOCK=1 cargo test` in src-tauri");
     }
 }
