@@ -18,7 +18,7 @@ use registry::{Hive, RegValue, Registry};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use system::{Memory, System, BALANCED, ULTIMATE_TEMPLATE};
+use system::{Memory, RestorePoint, System, WindowsTool, BALANCED, ULTIMATE_TEMPLATE};
 use tauri::Manager;
 use tweaks::*;
 
@@ -757,6 +757,38 @@ fn end_session(state: tauri::State<Mutex<AppState>>) -> Result<SessionEnd, Strin
     end_session_in(&mut state.lock().unwrap())
 }
 
+// ───────────────────────────── restore points ─────────────────────────────
+
+#[tauri::command(async)]
+fn restore_points(state: tauri::State<Mutex<AppState>>) -> Result<Vec<RestorePoint>, String> {
+    state.lock().unwrap().system.restore_points()
+}
+
+// Windows silently skips a new restore point if one was made in the last 24 hours (and
+// fails if System Protection is off). Comparing the newest point before and after makes
+// sure the page never claims a restore point that doesn't exist.
+fn create_restore_point_in(sys: &mut dyn System) -> Result<Vec<RestorePoint>, String> {
+    let newest = |sys: &dyn System| sys.restore_points().ok().and_then(|p| p.first().map(|p| p.id));
+    let before = newest(sys);
+    sys.create_restore_point("Easy Tweaks")?;
+    if newest(sys) == before {
+        return Err("Windows didn't create a new restore point: it allows only one per 24 hours, \
+                    or System Protection is off for the system drive"
+            .into());
+    }
+    sys.restore_points()
+}
+
+#[tauri::command(async)]
+fn create_restore_point(state: tauri::State<Mutex<AppState>>) -> Result<Vec<RestorePoint>, String> {
+    create_restore_point_in(state.lock().unwrap().system.as_mut())
+}
+
+#[tauri::command(async)]
+fn open_windows_tool(tool: WindowsTool, state: tauri::State<Mutex<AppState>>) -> Result<(), String> {
+    state.lock().unwrap().system.open_window(tool)
+}
+
 // ───────────────────────────── startup ─────────────────────────────
 
 // Windows build number, e.g. 19045 (Windows 10 22H2) or 22631 (Windows 11 23H2).
@@ -878,6 +910,9 @@ pub fn run() {
             list_running_apps,
             start_session,
             end_session,
+            restore_points,
+            create_restore_point,
+            open_windows_tool,
             stats::live_stats,
             stats::system_info
         ])
@@ -1124,6 +1159,19 @@ mod tests {
         end_session_in(&mut s).unwrap();
         assert_eq!(s.system.active_plan().unwrap(), plan, "still the tweak's plan after the session");
         let _ = std::fs::remove_file(&s.backup_path);
+    }
+
+    // A restore point is reported only if Windows really made one: the fake (like Windows)
+    // skips a second one on the same day, and that must come back as an error.
+    #[test]
+    fn restore_point_is_only_reported_when_created() {
+        let mut sys = fake_system();
+        let before = sys.restore_points().unwrap().len();
+        let points = create_restore_point_in(&mut sys).unwrap();
+        assert_eq!(points.len(), before + 1);
+        assert_eq!(points[0].description, "Easy Tweaks");
+        assert!(create_restore_point_in(&mut sys).is_err(), "second one on the same day is skipped by Windows");
+        assert_eq!(sys.restore_points().unwrap().len(), before + 1);
     }
 
     // The browser preview (src/mock.ts) reads the tweak table from src/mock-tweaks.json.

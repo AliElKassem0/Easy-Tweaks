@@ -6,7 +6,7 @@
 // Windows 10-only tweaks are hidden, like `visible()` does in Rust.
 // Nothing here touches a registry.
 import data from "./mock-tweaks.json";
-import type { AppInfo, CleanupInfo, CleanupResult, Memory, RunningApp, SessionSettings, SessionStep, TweakInfo } from "./types";
+import type { AppInfo, CleanupInfo, CleanupResult, Memory, RestorePoint, RunningApp, SessionSettings, SessionStep, TweakInfo } from "./types";
 
 type MockTweak = (typeof data.tweaks)[number];
 
@@ -49,6 +49,9 @@ let running: RunningApp[] = [
   ["steam.exe", 260], ["Creative Cloud.exe", 230], ["OneDrive.exe", 180], ["PhoneExperienceHost.exe", 95],
 ].map(([name, mb]) => ({ name: name as string, path: `C:\\Program Files\\${name}`, memory: (mb as number) * 1024 ** 2 }));
 let session: { started: number; steps: SessionStep[]; closed: RunningApp[] } | null = null;
+
+// Restore points: one from a Windows update 3 days ago. Like Windows, one per 24 hours.
+const restorePoints: RestorePoint[] = [{ id: 41, created: Date.now() / 1000 - 3 * 86400, description: "Windows Modules Installer" }];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let cpu = 18;
@@ -152,6 +155,18 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       session = null;
       return { duration: Math.round(Date.now() / 1000 - s.started), steps } as T;
     }
+    case "restore_points":
+      return [...restorePoints] as T;
+    case "create_restore_point": {
+      await sleep(2500);
+      if (Date.now() / 1000 - restorePoints[0].created < 86400)
+        throw "Windows didn't create a new restore point: it allows only one per 24 hours, or System Protection is off for the system drive";
+      restorePoints.unshift({ id: restorePoints[0].id + 1, created: Date.now() / 1000, description: "Easy Tweaks" });
+      return [...restorePoints] as T;
+    }
+    case "open_windows_tool":
+      console.log("[mock] would open", args.tool);
+      return undefined as T;
     case "open_startup_apps":
       console.log("[mock] would open Task Manager > Startup apps");
       return undefined as T;

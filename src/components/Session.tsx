@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { call } from "../api";
 import type { RunningApp, SessionEnd, SessionSettings, SessionStep, SessionView } from "../types";
-import { cardIn } from "./TweakCard";
+import { cardIn } from "../anim";
 
 const MB = 1024 ** 2;
 const mem = (b: number) => (b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(1)} GB` : `${Math.round(b / MB)} MB`);

@@ -1525,6 +1525,62 @@ button:focus-visible { outline: 2px solid var(--hot-b); outline-offset: 3px; }
 }
 .rail-item.live { color: #b6ffe9; }
 
+/* ---------- Safety net (Dashboard) --------------------------------------- */
+
+.safety {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 18px;
+  border-color: rgba(255, 181, 71, 0.25);
+}
+.safety.fresh { border-color: rgba(61, 255, 197, 0.28); }
+.safety-shield {
+  flex: none;
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: rgba(255, 181, 71, 0.12);
+  box-shadow: 0 0 24px rgba(255, 181, 71, 0.2);
+}
+.safety.fresh .safety-shield { background: rgba(61, 255, 197, 0.12); box-shadow: 0 0 24px rgba(61, 255, 197, 0.25); }
+.safety-shield svg { width: 28px; height: 28px; fill: none; stroke: var(--warn); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.safety.fresh .safety-shield svg { stroke: var(--live); }
+.safety-text { flex: 1; min-width: 0; }
+.safety-title { margin: 4px 0 2px; font: 600 17px var(--display); letter-spacing: 0.02em; }
+.safety-msg { margin-top: 6px; color: var(--warn); font-size: 12px; }
+.safety-msg.ok { color: var(--live); }
+.safety-actions { flex: none; display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.safety-actions .btn-primary { min-width: 236px; }
+.safety-links { display: flex; gap: 8px; }
+.safety-links .btn-ghost { flex: 1; padding: 0 10px; white-space: nowrap; letter-spacing: 0.1em; }
+@media (max-width: 900px) { .safety { flex-wrap: wrap; } .safety-actions { width: 100%; } }
+
+/* Status pill bottom-left while something slow runs (e.g. creating a restore point) */
+.notice {
+  position: fixed;
+  left: 110px;
+  bottom: 22px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 999px;
+  color: var(--text);
+  font: 600 12.5px var(--display);
+  letter-spacing: 0.04em;
+  background: linear-gradient(160deg, rgba(46, 18, 32, 0.88), rgba(16, 8, 14, 0.88));
+  border: 1px solid rgba(255, 181, 71, 0.35);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 24px rgba(255, 181, 71, 0.15);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+.notice .mini-spin { color: var(--warn); }
+
 /* ---------- Less motion ---------------------------------------------------
    If "Animation effects" is turned off in Windows, stop the looping decoration.
    (The motion library checks the same setting through <MotionConfig>.) */

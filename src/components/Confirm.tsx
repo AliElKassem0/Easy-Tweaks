@@ -6,6 +6,7 @@ export type Ask = {
   title: string;
   body: string;
   confirm: string; // label of the "yes" button
+  cancel?: string; // label of the "no" button (default "Cancel")
 };
 
 // A confirm dialog you can `await`:
@@ -74,7 +75,7 @@ function Dialog({ ask, onAnswer }: { ask: Ask; onAnswer: (ok: boolean) => void }
         <h2 id="modal-title" className="modal-title">{ask.title}</h2>
         <p id="modal-body" className="modal-body">{ask.body}</p>
         <div className="modal-actions">
-          <button ref={cancel} className="btn-ghost" onClick={() => onAnswer(false)}>Cancel</button>
+          <button ref={cancel} className="btn-ghost" onClick={() => onAnswer(false)}>{ask.cancel ?? "Cancel"}</button>
           <button className="btn-danger" onClick={() => onAnswer(true)}>{ask.confirm}</button>
         </div>
       </motion.div>

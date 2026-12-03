@@ -8,7 +8,7 @@
 use crate::cleanup::{Base, Tally};
 use crate::registry::{Hive, RegValue, Registry};
 use crate::session::RunningApp;
-use crate::system::{find_guid, Memory, Sys, System};
+use crate::system::{find_guid, Memory, RestorePoint, Sys, System, WindowsTool};
 use crate::windows_registry::WindowsRegistry;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -431,6 +431,47 @@ impl System for WindowsSystem {
     // Get-Service's Status is "Running" in every Windows language (sc query's text isn't)
     fn service_running(&self, name: &str) -> Result<bool, String> {
         Ok(powershell(&format!("(Get-Service -Name '{}').Status", name))? == "Running")
+    }
+
+    // One line per point: "41|1764720000|Windows Modules Installer"
+    // (sequence number, Unix time, description), so nothing language-specific is parsed
+    fn restore_points(&self) -> Result<Vec<RestorePoint>, String> {
+        let out = powershell(
+            "Get-ComputerRestorePoint | ForEach-Object { '{0}|{1}|{2}' -f $_.SequenceNumber, \
+             ([DateTimeOffset]$_.ConvertToDateTime($_.CreationTime)).ToUnixTimeSeconds(), $_.Description }",
+        )?;
+        let mut points: Vec<RestorePoint> = out
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.trim().splitn(3, '|');
+                Some(RestorePoint {
+                    id: parts.next()?.parse().ok()?,
+                    created: parts.next()?.parse().ok()?,
+                    description: parts.next().unwrap_or("").to_string(),
+                })
+            })
+            .collect();
+        points.sort_by(|a, b| b.id.cmp(&a.id));
+        Ok(points)
+    }
+
+    // Checkpoint-Computer only warns (no error) when Windows skips it because one was made
+    // in the last 24 hours; lib.rs compares the newest point before and after to notice.
+    fn create_restore_point(&mut self, description: &str) -> Result<(), String> {
+        // `description` only ever comes from lib.rs (a fixed text), never from the UI
+        powershell(&format!(
+            "Checkpoint-Computer -Description '{}' -RestorePointType MODIFY_SETTINGS -WarningAction SilentlyContinue",
+            description.replace('\'', "")
+        ))
+        .map(drop)
+    }
+
+    fn open_window(&self, window: WindowsTool) -> Result<(), String> {
+        let exe = match window {
+            WindowsTool::SystemRestore => "rstrui.exe",
+            WindowsTool::SystemProtection => "SystemPropertiesProtection.exe",
+        };
+        Command::new(exe).spawn().map(drop).map_err(|e| format!("Can't open {}: {}", exe, e))
     }
 }
 

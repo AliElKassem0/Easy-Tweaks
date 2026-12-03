@@ -4,7 +4,7 @@ import { call } from "../api";
 import type { AppInfo } from "../types";
 import { useConfirm } from "./Confirm";
 import { TrashIcon } from "./Icons";
-import { cardIn } from "./TweakCard";
+import { cardIn } from "../anim";
 
 // Built-in apps you can remove (APPS in tweaks.rs). Not toggles: removing can't be
 // undone from a backup, so each one asks first and says how to get the app back.

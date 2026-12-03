@@ -4,7 +4,7 @@ import { call } from "../api";
 import type { CleanupInfo, CleanupResult, Memory } from "../types";
 import { useConfirm } from "./Confirm";
 import { AnimatedNumber } from "./Gauges";
-import { cardIn } from "./TweakCard";
+import { cardIn } from "../anim";
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;

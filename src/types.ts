@@ -52,3 +52,6 @@ export type SessionStep = { label: string; ok: boolean; detail: string };
 export type SessionView = { settings: SessionSettings; active: { started: number; steps: SessionStep[] } | null };
 export type SessionEnd = { duration: number; steps: SessionStep[] };
 export type RunningApp = { name: string; path: string; memory: number };
+
+// Windows restore points (RestorePoint in system.rs), newest first
+export type RestorePoint = { id: number; created: number; description: string };

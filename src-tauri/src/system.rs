@@ -72,6 +72,27 @@ pub trait System: Send {
     fn close_app(&mut self, name: &str) -> Result<(), String>;
     fn launch_app(&mut self, path: &str) -> Result<(), String>;
     fn service_running(&self, name: &str) -> Result<bool, String>;
+
+    // Windows restore points (newest first). Creating one can take up to a minute.
+    // Restoring is done in Windows' own System Restore window, never by Easy Tweaks.
+    fn restore_points(&self) -> Result<Vec<RestorePoint>, String>;
+    fn create_restore_point(&mut self, description: &str) -> Result<(), String>;
+    fn open_window(&self, window: WindowsTool) -> Result<(), String>;
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct RestorePoint {
+    pub id: u32,      // Windows' sequence number
+    pub created: u64, // Unix time in seconds
+    pub description: String,
+}
+
+// Windows windows the app can open for you
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowsTool {
+    SystemRestore,    // rstrui.exe: pick a restore point and go back to it
+    SystemProtection, // System Properties > System Protection: turn restore points on
 }
 
 // How RAM is used right now, in bytes (like RAMMap or Resource Monitor show it).
@@ -129,6 +150,7 @@ pub struct FakeSystem {
     memory: Memory,
     running: Vec<RunningApp>,
     services: HashSet<String>, // running services
+    restore_points: Vec<RestorePoint>,
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -174,6 +196,15 @@ impl FakeSystem {
             .map(|(name, path, memory)| RunningApp { name: name.into(), path: path.into(), memory })
             .collect(),
             services: HashSet::from(["WSearch".to_string(), "SysMain".to_string()]),
+            // One from a Windows update three days ago
+            restore_points: vec![RestorePoint {
+                id: 41,
+                created: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() - 3 * 24 * 3600)
+                    .unwrap_or(0),
+                description: "Windows Modules Installer".into(),
+            }],
         }
     }
 
@@ -376,6 +407,28 @@ impl System for FakeSystem {
 
     fn service_running(&self, name: &str) -> Result<bool, String> {
         Ok(self.services.contains(name))
+    }
+
+    fn restore_points(&self) -> Result<Vec<RestorePoint>, String> {
+        Ok(self.restore_points.clone())
+    }
+
+    // Like Windows: at most one per 24 hours, extra ones are silently skipped
+    fn create_restore_point(&mut self, description: &str) -> Result<(), String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if self.restore_points.first().is_some_and(|p| now - p.created < 24 * 3600) {
+            println!("[fake system] restore point skipped (one already today)");
+            return Ok(());
+        }
+        println!("[fake system] create restore point {:?}", description);
+        let id = self.restore_points.first().map(|p| p.id + 1).unwrap_or(1);
+        self.restore_points.insert(0, RestorePoint { id, created: now, description: description.into() });
+        Ok(())
+    }
+
+    fn open_window(&self, window: WindowsTool) -> Result<(), String> {
+        println!("[fake system] open {:?}", window);
+        Ok(())
     }
 
     fn clear_standby(&mut self) -> Result<(), String> {

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { call, openLink } from "../api";
 import { ExternalIcon } from "./Icons";
-import { cardIn } from "./TweakCard";
+import { cardIn } from "../anim";
 
 // Things that help but that Easy Tweaks can't (or shouldn't) change itself:
 // BIOS settings, choices only you can make, and other tools.

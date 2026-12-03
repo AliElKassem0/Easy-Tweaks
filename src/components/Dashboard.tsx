@@ -4,7 +4,8 @@ import { call } from "../api";
 import type { LiveStats, SystemInfo, TweakSummary } from "../types";
 import { AnimatedNumber, PowerRing, RadialGauge, Sparkline } from "./Gauges";
 import { ChipIcon, ThreadsIcon, WindowsIcon } from "./Icons";
-import { cardIn } from "./TweakCard";
+import { cardIn } from "../anim";
+import { SafetyNet } from "./SafetyNet";
 
 const GB = 1024 ** 3; // what Task Manager calls a GB
 const HISTORY = 60; // seconds of CPU history in the chart
@@ -85,6 +86,8 @@ export function Dashboard() {
           </div>
         )}
       </motion.div>
+
+      <SafetyNet />
     </motion.div>
   );
 }

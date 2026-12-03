@@ -5,9 +5,11 @@ import { call } from "../api";
 import type { TweakInfo, TweakPage } from "../types";
 import { AppList } from "./AppList";
 import { useConfirm } from "./Confirm";
+import { ensureRestorePoint } from "../restorePoint";
 import { AnimatedNumber, PowerRing } from "./Gauges";
 import { PageHeader } from "./PageHeader";
-import { counted, Toast, type Report } from "./Toast";
+import { counted, type Report } from "../report";
+import { Toast } from "./Toast";
 import { TweakCard } from "./TweakCard";
 
 // Holds all tweaks of one page: sections, the "X of N active" ring and Apply all / Revert all.
@@ -24,6 +26,7 @@ export function TweakList({ page, title }: { page: TweakPage; title: string }) {
   // card's switch is locked meanwhile, or a second click would toggle it back.
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [ask, dialog] = useConfirm();
+  const [notice, setNotice] = useState<string | null>(null); // e.g. "Creating a restore point…"
 
   useEffect(() => {
     call<TweakInfo[]>("list_tweaks", { page }).then(setTweaks);
@@ -47,6 +50,7 @@ export function TweakList({ page, title }: { page: TweakPage; title: string }) {
   // Turning on a tweak with a warning asks first.
   async function toggleOne(t: TweakInfo) {
     if (!t.applied && t.warning && !(await ask({ title: t.name, body: t.warning, confirm: "Apply anyway" }))) return;
+    if (!t.applied && t.admin && !(await ensureRestorePoint(ask, setNotice))) return;
     setPending((p) => new Set(p).add(t.id));
     const updated = await toggle(t);
     setPending((p) => {
@@ -64,6 +68,7 @@ export function TweakList({ page, title }: { page: TweakPage; title: string }) {
   // Apply all leaves out tweaks with a warning: those are always a conscious, single choice.
   async function toggleAll(apply: boolean) {
     const todo = tweaks.filter((t) => t.applied !== apply && !(apply && t.warning));
+    if (apply && todo.some((t) => t.admin) && !(await ensureRestorePoint(ask, setNotice))) return;
     let r: Report = { run: ++runs.current, apply, total: todo.length, done: 0, failed: 0, explorer: 0, app: 0, signout: 0, finished: false };
     setReport(r);
     setBusy(true);
@@ -174,6 +179,22 @@ export function TweakList({ page, title }: { page: TweakPage; title: string }) {
           parent" instead of "fixed to the window". Outside the page, that can't happen. */}
       {createPortal(
         <>
+          <AnimatePresence>
+            {notice && (
+              <motion.div
+                key="notice"
+                className="notice"
+                role="status"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 10 }}
+              >
+                <span className="mini-spin" aria-hidden="true" />
+                {notice}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <AnimatePresence>
             {/* The old toast plays a short exit animation while a new run's toast comes in.
                 Only close the toast of the same run, so a leaving toast can't close the new one. */}
