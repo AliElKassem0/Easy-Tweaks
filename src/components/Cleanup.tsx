@@ -187,7 +187,7 @@ function Ram() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const update = () => call<Memory>("memory_info").then(setMem, (e) => setError(String(e)));
+    const update = () => !document.hidden && call<Memory>("memory_info").then(setMem, (e) => setError(String(e)));
     update();
     const timer = setInterval(update, 2000);
     return () => clearInterval(timer);

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Easy Tweaks app icon (source for `npm run tauri icon`). The letters are polygons with
+       cut corners like the Chakra Petch font, so the icon needs no font to render. -->
+  <defs>
+    <radialGradient id="bg" cx="30%" cy="18%" r="95%">
+      <stop offset="0" stop-color="#4a0c22"/>
+      <stop offset=".55" stop-color="#1a0610"/>
+      <stop offset="1" stop-color="#0a0307"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="100%" r="70%">
+      <stop offset="0" stop-color="#ff3dc8" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#ff3dc8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff3dc8"/>
+      <stop offset=".5" stop-color="#ff2d55"/>
+      <stop offset="1" stop-color="#ff6b3d"/>
+    </linearGradient>
+    <linearGradient id="letters" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".05" stop-color="#ffffff"/>
+      <stop offset=".55" stop-color="#ffd0db"/>
+      <stop offset="1" stop-color="#ff4d72"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+  </defs>
+
+  <!-- tile -->
+  <rect x="64" y="64" width="896" height="896" rx="216" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="216" fill="url(#glow)"/>
+  <!-- neon rim: a blurred copy behind a sharp one -->
+  <rect x="86" y="86" width="852" height="852" rx="196" fill="none" stroke="url(#rim)" stroke-width="30" filter="url(#soft)" opacity=".9"/>
+  <rect x="86" y="86" width="852" height="852" rx="196" fill="none" stroke="url(#rim)" stroke-width="26"/>
+
+  <!-- letters: glow, then the letters themselves -->
+  <g fill="#ff2d55" filter="url(#soft)" opacity=".85">
+    <polygon points="222,342 252,312 482,312 482,392 302,392 302,472 452,472 452,552 302,552 302,632 482,632 482,712 222,712"/><polygon points="522,312 772,312 802,342 802,392 702,392 702,712 622,712 622,392 522,392"/>
+  </g>
+  <g fill="url(#letters)">
+    <polygon points="222,342 252,312 482,312 482,392 302,392 302,472 452,472 452,552 302,552 302,632 482,632 482,712 222,712"/><polygon points="522,312 772,312 802,342 802,392 702,392 702,712 622,712 622,392 522,392"/>
+  </g>
+</svg>

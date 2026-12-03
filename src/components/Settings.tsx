@@ -10,7 +10,12 @@ import { InstallButton, type RevertReport } from "./Updates";
 const REPO = "https://github.com/AliElKassem0/Easy-Tweaks";
 
 // `update` / `setUpdate` live in App, so the startup check and this page share one result
-export function Settings({ update, setUpdate }: { update: UpdateInfo | null; setUpdate: (u: UpdateInfo | null) => void }) {
+export function Settings({ update, setUpdate, lite, setLite }: {
+  update: UpdateInfo | null;
+  setUpdate: (u: UpdateInfo | null) => void;
+  lite: boolean; // "Reduce effects" (state lives in App, which applies it)
+  setLite: (on: boolean) => void;
+}) {
   const [version, setVersion] = useState("");
   const [state, setState] = useState<"idle" | "checking" | "latest" | "error">("idle");
   const [error, setError] = useState("");
@@ -101,7 +106,18 @@ export function Settings({ update, setUpdate }: { update: UpdateInfo | null; set
       </motion.section>
 
       <motion.section className="panel settings-side" variants={cardIn}>
-        <div className="tile-label">Undo everything</div>
+        <div className="tile-label">Performance</div>
+        <div className={`clean-item side-row ${lite ? "on" : ""}`}>
+          <button className="check" role="checkbox" aria-checked={lite} aria-label="Reduce effects" onClick={() => setLite(!lite)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" /></svg>
+          </button>
+          <div className="clean-text">
+            <div className="clean-name">Reduce effects</div>
+            <div className="clean-desc">Turns off the moving background, glows and most animations. For older PCs, or laptops on battery</div>
+          </div>
+        </div>
+
+        <div className="tile-label side-gap">Undo everything</div>
         <p className="side-text">Put every setting Easy Tweaks changed back the way it was, from your backups. Good to do before uninstalling.</p>
         <button className="btn-ghost side-btn" onClick={revertAll} disabled={reverting}>{reverting ? "Reverting…" : "Revert everything"}</button>
         {report && (

@@ -39,7 +39,7 @@ export function InstallButton({ update }: { update: UpdateInfo }) {
   );
 }
 
-// Small glowing pill in the top-right corner when an update is out
+// Small glowing pill in the bottom-left corner when an update is out
 export function UpdatePill({ update, onOpen }: { update: UpdateInfo | null; onOpen: () => void }) {
   return createPortal(
     <AnimatePresence>
@@ -47,9 +47,9 @@ export function UpdatePill({ update, onOpen }: { update: UpdateInfo | null; onOp
         <motion.button
           className="update-pill"
           onClick={onOpen}
-          initial={{ opacity: 0, y: -12, scale: 0.9 }}
+          initial={{ opacity: 0, y: 12, scale: 0.9 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -8 }}
+          exit={{ opacity: 0, y: 8 }}
           transition={{ type: "spring", stiffness: 380, damping: 26 }}
         >
           <span className="update-dot" aria-hidden="true" />

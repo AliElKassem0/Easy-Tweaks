@@ -1,8 +1,5 @@
-import { useEffect, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import "@fontsource/chakra-petch/500.css";
-import "@fontsource/chakra-petch/600.css";
-import "@fontsource/chakra-petch/700.css";
 import "./App.css";
 import { call, inTauri } from "./api";
 import type { Page, SessionView } from "./types";
@@ -35,24 +32,63 @@ const pages: { id: Page; label: string; Icon: React.ComponentType<{ size?: numbe
   { id: "settings", label: "Settings", Icon: GearIcon, hue: 260 }, // shown at the bottom of the rail
 ];
 
-// The mouse position over the window, as CSS variables, for the spotlight that
-// follows the cursor across the background (.cursor-light in App.css).
-function trackCursor(e: PointerEvent<HTMLDivElement>) {
-  e.currentTarget.style.setProperty("--cx", `${e.clientX}px`);
-  e.currentTarget.style.setProperty("--cy", `${e.clientY}px`);
+// The spotlight that follows the mouse. Mouse events can come 100+ times a second; this
+// moves the glow at most once per frame (requestAnimationFrame) and with `transform`, so the
+// GPU just shifts it. (It used to set CSS variables on the whole app, which made the
+// browser recalculate the styles of every element on each mouse move.)
+function useCursorLight() {
+  const light = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    let x = 0;
+    let y = 0;
+    const onMove = (e: PointerEvent) => {
+      x = e.clientX;
+      y = e.clientY;
+      if (!frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (light.current) light.current.style.transform = `translate(${x}px, ${y}px)`;
+        });
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  return light;
 }
 
+// While the window is minimized or hidden, every CSS animation pauses (html.idle in App.css)
+// and the timers check document.hidden. The app then costs next to nothing in the background.
+function usePauseWhenHidden() {
+  useEffect(() => {
+    const update = () => document.documentElement.classList.toggle("idle", document.hidden);
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+}
+
+// "Reduce effects" (Settings): a lighter look for weaker PCs. Saved in localStorage, applied
+// as html.lite (App.css turns off the moving background, glows and loops) and by telling the
+// motion library to skip movement.
+const liteKey = "et-lite";
+
 function Background() {
-  // All decoration, no content: blurred color blobs drifting around, a perspective
-  // grid "floor" scrolling towards you, film grain on top. Only CSS animations,
-  // and only on transform/opacity/background-position, which the GPU handles cheaply.
+  const light = useCursorLight();
+  // All decoration, no content: color clouds drifting around, a perspective grid "floor"
+  // scrolling towards you, film grain on top. Everything that moves is animated with
+  // transform only, which the GPU does without repainting.
   return (
     <div className="bg" aria-hidden="true">
       <div className="blob b1" />
       <div className="blob b2" />
       <div className="blob b3" />
       <div className="floor" />
-      <div className="cursor-light" />
+      <div className="cursor-light" ref={light} />
       <div className="grain" />
     </div>
   );
@@ -61,6 +97,12 @@ function Background() {
 function App() {
   const [page, setPage] = useState<Page>("dashboard");
   const current = pages.find((p) => p.id === page)!;
+  usePauseWhenHidden();
+  const [lite, setLite] = useState(() => localStorage.getItem(liteKey) === "1");
+  useEffect(() => {
+    document.documentElement.classList.toggle("lite", lite);
+    localStorage.setItem(liteKey, lite ? "1" : "0");
+  }, [lite]);
   // Start time of a running game session (null = none). Asked once at startup, so a
   // session left over from a crash shows its dot in the sidebar right away.
   const [session, setSession] = useState<number | null>(null);
@@ -81,8 +123,8 @@ function App() {
   return (
     // reducedMotion="user": if Windows' "Animation effects" is off, motion skips the
     // movement and only fades. The CSS animations check the same setting (bottom of App.css).
-    <MotionConfig reducedMotion="user">
-      <div className="app" style={{ "--hue": current.hue } as CSSProperties} onPointerMove={trackCursor}>
+    <MotionConfig reducedMotion={lite ? "always" : "user"}>
+      <div className="app" style={{ "--hue": current.hue } as CSSProperties}>
         <Background />
 
         <nav className="rail" aria-label="Pages">
@@ -144,7 +186,7 @@ function App() {
               ) : page === "settings" ? (
                 <>
                   <PageHeader kicker="Updates and more" title="Settings" />
-                  <Settings update={update} setUpdate={setUpdate} />
+                  <Settings update={update} setUpdate={setUpdate} lite={lite} setLite={setLite} />
                 </>
               ) : page === "checkup" ? (
                 <>

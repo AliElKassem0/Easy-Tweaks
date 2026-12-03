@@ -3,6 +3,22 @@
 Each version's section becomes its GitHub release notes and the "What's new" dialog in the app
 (the release workflow copies the part under `## vX.Y.Z`). Newest first.
 
+## v0.3.1
+
+### New
+- **App icon**: Easy Tweaks finally has its own icon, on the taskbar, desktop, Start menu and installer
+- **Reduce effects** (Settings): turns off the moving background, glows and looping animations, for older PCs or laptops on battery
+
+### Faster and lighter
+- When the window is minimized or hidden, all animations pause and the Dashboard stops polling: next to no CPU or GPU use in the background
+- Every moving effect (background grid, cursor light, switch glow) is now handled by the graphics card alone, without redrawing the page every frame
+- Cards no longer blur the moving background behind them, which was redone every frame
+- The glowing border on active tweaks only animates while you point at it
+- 220 KB less to load: only the font files the app actually uses are included
+
+### Fixed
+- The "update available" pill no longer covers the Apply all button
+
 ## v0.3.0
 
 ### New

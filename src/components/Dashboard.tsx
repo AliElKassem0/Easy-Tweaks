@@ -24,6 +24,8 @@ export function Dashboard() {
     // (slice(-HISTORY) drops the oldest). Only the frontend remembers them,
     // so the history starts empty each time you open the Dashboard.
     const update = () =>
+      // Window minimized or hidden: skip this round, nobody is looking
+      !document.hidden &&
       call<LiveStats>("live_stats").then((s) => {
         setLive(s);
         setHistory((h) => [...h, s.cpu_usage].slice(-HISTORY));
