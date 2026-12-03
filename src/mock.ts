@@ -6,7 +6,7 @@
 // Windows 10-only tweaks are hidden, like `visible()` does in Rust.
 // Nothing here touches a registry.
 import data from "./mock-tweaks.json";
-import type { AppInfo, TweakInfo } from "./types";
+import type { AppInfo, CleanupInfo, CleanupResult, Memory, TweakInfo } from "./types";
 
 type MockTweak = (typeof data.tweaks)[number];
 
@@ -25,6 +25,19 @@ const info = ({ page: _p, windows: _w, ...rest }: MockTweak): TweakInfo => ({
 });
 
 const app = (a: (typeof data.apps)[number]): AppInfo => ({ ...a, installed: !removed.has(a.id) });
+
+// Cleanup page: pretend sizes in MB, set to 0 when cleaned (until the page reloads)
+const junk: Record<string, number> = {
+  temp: 636, recycle_bin: 1755, update_cache: 1240, delivery_optimization: 655,
+  error_reports: 3, thumbnails: 96, shader_cache: 438,
+};
+const memory: Memory = { total: 32 * 1024 ** 3, in_use: 11.2 * 1024 ** 3, modified: 0.3 * 1024 ** 3, cached: 17 * 1024 ** 3, free: 3.5 * 1024 ** 3 };
+const cleanupInfo = (c: (typeof data.cleanups)[number]): CleanupInfo => ({
+  ...c,
+  bytes: (junk[c.id] ?? 0) * 1024 ** 2,
+  files: junk[c.id] ? Math.ceil(junk[c.id] / 7) : 0,
+  error: null,
+});
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let cpu = 18;
@@ -62,6 +75,32 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       if (!a) throw `Unknown app: ${args.id}`;
       removed.add(a.id);
       return app(a) as T;
+    }
+    case "scan_cleanup":
+      await sleep(900);
+      return data.cleanups.map(cleanupInfo) as T;
+    case "run_cleanup": {
+      const ids = args.ids as string[];
+      const results: CleanupResult[] = [];
+      for (const id of ids) {
+        await sleep(500 + Math.random() * 500);
+        const mb = junk[id] ?? 0;
+        const kept = id === "temp" ? 64 : id === "thumbnails" ? 70 : 0; // files in use / too new
+        junk[id] = 0;
+        results.push({ id, freed: (mb - kept) * 1024 ** 2, files: Math.ceil(mb / 7), skipped: kept ? 3 : 0, error: null });
+      }
+      return results as T;
+    }
+    case "memory_info":
+      // a little movement, like a real PC
+      memory.in_use += (Math.random() - 0.5) * 50 * 1024 ** 2;
+      return { ...memory } as T;
+    case "clear_standby": {
+      await sleep(600);
+      const kept = memory.cached / 12;
+      memory.free += memory.cached - kept;
+      memory.cached = kept;
+      return { ...memory } as T;
     }
     case "open_startup_apps":
       console.log("[mock] would open Task Manager > Startup apps");

@@ -1,7 +1,7 @@
 // Shapes shared between the components. They match the structs Rust sends back.
 
-export type Page = "dashboard" | "performance" | "input" | "visual" | "windows" | "debloat" | "services" | "tips";
-export type TweakPage = Exclude<Page, "dashboard" | "tips">;
+export type Page = "dashboard" | "performance" | "cleanup" | "input" | "visual" | "windows" | "debloat" | "services" | "tips";
+export type TweakPage = Exclude<Page, "dashboard" | "cleanup" | "tips">;
 
 // Same shape as TweakInfo in lib.rs
 export type TweakInfo = {
@@ -23,3 +23,17 @@ export type AppInfo = { id: string; name: string; description: string; installed
 export type LiveStats = { cpu_usage: number; ram_used: number; ram_total: number };
 export type SystemInfo = { cpu_name: string; cpu_threads: number; os: string };
 export type TweakSummary = { applied: number; total: number }; // tweak_summary in lib.rs
+
+// Cleanup page (cleanup.rs / lib.rs)
+export type CleanupInfo = {
+  id: string;
+  name: string;
+  description: string;
+  selected: boolean; // checked by default
+  bytes: number; // what cleaning would free now
+  files: number;
+  error: string | null;
+};
+export type CleanupResult = { id: string; freed: number; files: number; skipped: number; error: string | null };
+// RAM lists in bytes (Memory in system.rs). cached = standby list.
+export type Memory = { total: number; in_use: number; modified: number; cached: number; free: number };

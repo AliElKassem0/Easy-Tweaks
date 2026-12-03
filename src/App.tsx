@@ -9,14 +9,16 @@ import type { Page } from "./types";
 import { Dashboard } from "./components/Dashboard";
 import { TweakList } from "./components/TweakList";
 import { PageHeader } from "./components/PageHeader";
-import { BulbIcon, CogIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
+import { BroomIcon, BulbIcon, CogIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
 import { Tips } from "./components/Tips";
+import { Cleanup } from "./components/Cleanup";
 
 // `hue` tints the animated background per page (an HSL hue, 0–360).
 // The accent color of the controls stays crimson everywhere, so the app keeps one identity.
 const pages: { id: Page; label: string; Icon: React.ComponentType<{ size?: number }>; hue: number }[] = [
   { id: "dashboard", label: "Dashboard", Icon: GaugeIcon, hue: 350 },
   { id: "performance", label: "Performance", Icon: RocketIcon, hue: 8 },
+  { id: "cleanup", label: "Cleanup", Icon: BroomIcon, hue: 160 },
   { id: "input", label: "Input", Icon: MouseIcon, hue: 330 },
   { id: "visual", label: "Visual", Icon: EyeIcon, hue: 28 },
   { id: "windows", label: "Windows", Icon: WindowsIcon, hue: 275 },
@@ -100,6 +102,11 @@ function App() {
                 <>
                   <PageHeader kicker="System online" title="Dashboard" />
                   <Dashboard />
+                </>
+              ) : page === "cleanup" ? (
+                <>
+                  <PageHeader kicker="Free up space and memory" title="Cleanup" />
+                  <Cleanup />
                 </>
               ) : page === "tips" ? (
                 <>

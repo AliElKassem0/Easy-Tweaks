@@ -5,12 +5,24 @@
 // Language: Windows prints these tools' output in the PC's language ("Bereit" instead of
 // "Ready"...). So we never match words, only things that look the same everywhere:
 // GUIDs, hex numbers like 0x00000001, "= 0", and PowerShell values (True/False, numbers).
+use crate::cleanup::{Base, Tally};
 use crate::registry::{Hive, RegValue, Registry};
-use crate::system::{find_guid, Sys, System};
+use crate::system::{find_guid, Memory, Sys, System};
 use crate::windows_registry::WindowsRegistry;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+use windows_sys::Win32::Security::{
+    AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIVILEGES, TOKEN_QUERY,
+};
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::{
+    SHEmptyRecycleBinW, SHQueryRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHQUERYRBINFO,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETCLIENTAREAANIMATION,
     SPI_SETCLIENTAREAANIMATION,
@@ -100,6 +112,89 @@ fn decode(bytes: &[u8]) -> String {
     } else {
         String::from_utf8_lossy(bytes).to_string()
     }
+}
+
+// ── RAM lists ──
+// The standby list can only be read and cleared through two undocumented-but-stable ntdll
+// functions (the same ones RAMMap and ISLC use). They aren't in windows-sys, so we declare
+// them ourselves. `raw-dylib` = Rust links them directly, no ntdll.lib file needed.
+#[link(name = "ntdll", kind = "raw-dylib")]
+extern "system" {
+    fn NtQuerySystemInformation(class: i32, info: *mut c_void, len: u32, ret_len: *mut u32) -> i32;
+    fn NtSetSystemInformation(class: i32, info: *mut c_void, len: u32) -> i32;
+}
+
+const SYSTEM_MEMORY_LIST_INFORMATION: i32 = 80; // the "information class" for memory lists
+const MEMORY_PURGE_STANDBY_LIST: i32 = 4; // the command that empties the standby list
+const PAGE: u64 = 4096; // memory page size on x64 Windows
+
+// Layout Windows fills in (counts are in pages)
+#[repr(C)]
+#[derive(Default)]
+struct MemoryLists {
+    zero_pages: usize,
+    free_pages: usize,
+    modified_pages: usize,
+    modified_no_write_pages: usize,
+    bad_pages: usize,
+    standby_by_priority: [usize; 8],
+    repurposed_by_priority: [usize; 8],
+    modified_page_file_pages: usize,
+}
+
+// Even admins have this privilege switched off by default; a program must switch it on
+// for itself before touching the memory lists.
+fn enable_privilege(name: &str) -> Result<(), String> {
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {
+            return Err(format!("Can't open process token: {}", std::io::Error::last_os_error()));
+        }
+        let mut luid = LUID { LowPart: 0, HighPart: 0 };
+        let found = LookupPrivilegeValueW(std::ptr::null(), wide.as_ptr(), &mut luid);
+        let privileges = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
+        };
+        let ok = found != 0 && AdjustTokenPrivileges(token, 0, &privileges, 0, std::ptr::null_mut(), std::ptr::null_mut()) != 0;
+        // AdjustTokenPrivileges "succeeds" even when the privilege wasn't granted: check the error too
+        let err = std::io::Error::last_os_error();
+        CloseHandle(token);
+        if !ok || err.raw_os_error() == Some(1300) {
+            return Err(format!("Can't enable {}: {}", name, err));
+        }
+    }
+    Ok(())
+}
+
+fn memory_lists() -> Result<MemoryLists, String> {
+    enable_privilege("SeProfileSingleProcessPrivilege")?;
+    let mut lists = MemoryLists::default();
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_MEMORY_LIST_INFORMATION,
+            (&mut lists as *mut MemoryLists).cast(),
+            std::mem::size_of::<MemoryLists>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if status < 0 {
+        return Err(format!("Can't read memory lists (NTSTATUS 0x{:08X})", status as u32));
+    }
+    Ok(lists)
+}
+
+fn total_ram() -> Result<u64, String> {
+    let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return Err(format!("Can't read total memory: {}", std::io::Error::last_os_error()));
+    }
+    Ok(status.ullTotalPhys)
+}
+
+fn env_path(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).map(PathBuf::from)
 }
 
 impl System for WindowsSystem {
@@ -229,6 +324,58 @@ impl System for WindowsSystem {
             .spawn()
             .map(drop)
             .map_err(|e| format!("Can't open Task Manager: {}", e))
+    }
+
+    fn folder(&self, base: Base) -> Option<PathBuf> {
+        match base {
+            Base::UserTemp => env_path("TEMP"),
+            Base::LocalAppData => env_path("LOCALAPPDATA"),
+            Base::Windows => env_path("SystemRoot"),
+            Base::ProgramData => env_path("ProgramData"),
+        }
+    }
+
+    // null root path = all drives
+    fn recycle_bin(&self) -> Result<Tally, String> {
+        let mut info = SHQUERYRBINFO { cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+        let hr = unsafe { SHQueryRecycleBinW(std::ptr::null(), &mut info) };
+        if hr < 0 {
+            return Err(format!("Can't read the Recycle Bin (HRESULT 0x{:08X})", hr as u32));
+        }
+        Ok(Tally { bytes: info.i64Size.max(0) as u64, files: info.i64NumItems.max(0) as u64, skipped: 0 })
+    }
+
+    fn empty_recycle_bin(&mut self) -> Result<(), String> {
+        if self.recycle_bin()?.files == 0 {
+            return Ok(()); // emptying an empty bin reports an error, so don't
+        }
+        let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
+        let hr = unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), flags) };
+        if hr < 0 {
+            return Err(format!("Can't empty the Recycle Bin (HRESULT 0x{:08X})", hr as u32));
+        }
+        Ok(())
+    }
+
+    fn memory(&self) -> Result<Memory, String> {
+        let l = memory_lists()?;
+        let total = total_ram()?;
+        let cached = l.standby_by_priority.iter().sum::<usize>() as u64 * PAGE;
+        let free = (l.zero_pages + l.free_pages) as u64 * PAGE;
+        let modified = (l.modified_pages + l.modified_no_write_pages) as u64 * PAGE;
+        Ok(Memory { total, in_use: total.saturating_sub(cached + free + modified), modified, cached, free })
+    }
+
+    fn clear_standby(&mut self) -> Result<(), String> {
+        enable_privilege("SeProfileSingleProcessPrivilege")?;
+        let mut command = MEMORY_PURGE_STANDBY_LIST;
+        let status = unsafe {
+            NtSetSystemInformation(SYSTEM_MEMORY_LIST_INFORMATION, (&mut command as *mut i32).cast(), 4)
+        };
+        if status < 0 {
+            return Err(format!("Can't clear the standby list (NTSTATUS 0x{:08X})", status as u32));
+        }
+        Ok(())
     }
 }
 

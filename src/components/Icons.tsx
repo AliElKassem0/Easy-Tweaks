@@ -133,3 +133,11 @@ export const ExternalIcon = ({ size = 14 }: { size?: number }) => (
     <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
   </Icon>
 );
+
+export const BroomIcon = () => (
+  <Icon>
+    <path d="M14.5 3.5 11 10" />
+    <path d="M7.5 10.5h7l2 3.5-1 6.5H6.5l-1-6.5z" />
+    <path d="M9 14.5v6M12 14.5v6M15 14.5v6" />
+  </Icon>
+);

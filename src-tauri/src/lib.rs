@@ -1,4 +1,5 @@
 mod backups;
+mod cleanup;
 mod explorer;
 mod live;
 mod registry;
@@ -11,10 +12,12 @@ mod windows_registry;
 mod windows_system;
 
 use backups::Backups;
+use cleanup::{Base, Tally, Target, CLEANUPS};
 use registry::{Hive, RegValue, Registry};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use system::{System, BALANCED, ULTIMATE_TEMPLATE};
+use system::{Memory, System, BALANCED, ULTIMATE_TEMPLATE};
 use tauri::Manager;
 use tweaks::*;
 
@@ -559,6 +562,112 @@ fn open_startup_apps(state: tauri::State<Mutex<AppState>>) -> Result<(), String>
     state.lock().unwrap().system.open_startup_apps()
 }
 
+// ───────────────────────────── cleanup ─────────────────────────────
+// Walking big folders can take seconds. So the commands only hold the state lock to look up
+// the folder paths (fast), then release it and walk the folders without it: toggling a
+// tweak meanwhile still works.
+
+type Folders = HashMap<Base, Option<PathBuf>>;
+
+fn folders_of(sys: &dyn System) -> Folders {
+    [Base::UserTemp, Base::LocalAppData, Base::Windows, Base::ProgramData]
+        .into_iter()
+        .map(|b| (b, sys.folder(b)))
+        .collect()
+}
+
+#[derive(serde::Serialize)]
+struct CleanupInfo {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    selected: bool, // checked by default
+    bytes: u64,     // what cleaning would free right now
+    files: u64,
+    error: Option<String>,
+}
+
+fn scan_list(folders: &Folders, recycle: Result<Tally, String>) -> Vec<CleanupInfo> {
+    CLEANUPS
+        .iter()
+        .map(|c| {
+            let (tally, error) = match &c.target {
+                Target::Folders { paths, pattern, min_age_hours } => {
+                    (cleanup::sweep_target(paths, *pattern, *min_age_hours, false, |b| folders[&b].clone()), None)
+                }
+                Target::RecycleBin => match &recycle {
+                    Ok(t) => (*t, None),
+                    Err(e) => (Tally::default(), Some(e.clone())),
+                },
+            };
+            CleanupInfo {
+                id: c.id,
+                name: c.name,
+                description: c.description,
+                selected: c.selected,
+                bytes: tally.bytes,
+                files: tally.files,
+                error,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command(async)]
+fn scan_cleanup(state: tauri::State<Mutex<AppState>>) -> Vec<CleanupInfo> {
+    let (folders, recycle) = {
+        let s = state.lock().unwrap();
+        (folders_of(s.system.as_ref()), s.system.recycle_bin())
+    }; // lock released here
+    scan_list(&folders, recycle)
+}
+
+#[derive(serde::Serialize)]
+struct CleanupResult {
+    id: &'static str,
+    freed: u64,
+    files: u64,
+    skipped: u64, // in use, no access, or too new
+    error: Option<String>,
+}
+
+#[tauri::command(async)]
+fn run_cleanup(ids: Vec<String>, state: tauri::State<Mutex<AppState>>) -> Vec<CleanupResult> {
+    let folders = folders_of(state.lock().unwrap().system.as_ref());
+    CLEANUPS
+        .iter()
+        .filter(|c| ids.iter().any(|id| id == c.id)) // only ids from our own list
+        .map(|c| {
+            let (tally, error) = match &c.target {
+                Target::Folders { paths, pattern, min_age_hours } => {
+                    (cleanup::sweep_target(paths, *pattern, *min_age_hours, true, |b| folders[&b].clone()), None)
+                }
+                Target::RecycleBin => {
+                    let mut s = state.lock().unwrap();
+                    match s.system.recycle_bin().and_then(|before| s.system.empty_recycle_bin().map(|_| before)) {
+                        Ok(before) => (before, None),
+                        Err(e) => (Tally::default(), Some(e)),
+                    }
+                }
+            };
+            CleanupResult { id: c.id, freed: tally.bytes, files: tally.files, skipped: tally.skipped, error }
+        })
+        .collect()
+}
+
+#[tauri::command(async)]
+fn memory_info(state: tauri::State<Mutex<AppState>>) -> Result<Memory, String> {
+    state.lock().unwrap().system.memory()
+}
+
+// Returns the memory lists after clearing, so the page can show the difference
+#[tauri::command(async)]
+fn clear_standby(state: tauri::State<Mutex<AppState>>) -> Result<Memory, String> {
+    let mut s = state.lock().unwrap();
+    s.system.clear_standby()?;
+    s.system.memory()
+}
+
 // ───────────────────────────── startup ─────────────────────────────
 
 // Windows build number, e.g. 19045 (Windows 10 22H2) or 22631 (Windows 11 23H2).
@@ -582,9 +691,11 @@ fn make_backends() -> (Box<dyn Registry>, Box<dyn System>) {
     (Box::new(windows_registry::WindowsRegistry), Box::new(windows_system::WindowsSystem))
 }
 
+// On macOS the Cleanup page works on demo folders in the temp folder (see with_fake_folders)
 #[cfg(not(windows))]
 fn make_backends() -> (Box<dyn Registry>, Box<dyn System>) {
-    (Box::new(fake_registry()), Box::new(fake_system()))
+    let demo = std::env::temp_dir().join("easy-tweaks-fake");
+    (Box::new(fake_registry()), Box::new(fake_system().with_fake_folders(demo)))
 }
 
 // The fake registry starts like a fresh install: every tweak's Windows default,
@@ -660,6 +771,10 @@ pub fn run() {
             list_apps,
             remove_app,
             open_startup_apps,
+            scan_cleanup,
+            run_cleanup,
+            memory_info,
+            clear_standby,
             stats::live_stats,
             stats::system_info
         ])
@@ -818,6 +933,33 @@ mod tests {
         let _ = std::fs::remove_file(&s.backup_path);
     }
 
+    // The Cleanup page against the fake's demo folders: scan finds the old files, cleaning
+    // frees exactly that, the fresh temp file survives, and a second scan finds nothing.
+    #[test]
+    fn cleanup_scans_and_cleans_demo_folders() {
+        let root = std::env::temp_dir().join(format!("easy-tweaks-cleanup-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut sys = fake_system().with_fake_folders(root.clone());
+        let folders = folders_of(&sys);
+
+        let before = scan_list(&folders, sys.recycle_bin());
+        let temp = before.iter().find(|c| c.id == "temp").unwrap();
+        assert_eq!(temp.bytes, (412 + 38 + 186) << 20); // the 64 MB file is too new
+        assert!(before.iter().all(|c| c.bytes > 0), "every demo folder has something to clean");
+
+        for c in CLEANUPS {
+            if let Target::Folders { paths, pattern, min_age_hours } = &c.target {
+                let freed = cleanup::sweep_target(paths, *pattern, *min_age_hours, true, |b| folders[&b].clone());
+                assert_eq!(freed.bytes, before.iter().find(|i| i.id == c.id).unwrap().bytes, "{}", c.id);
+            }
+        }
+        sys.empty_recycle_bin().unwrap();
+        let after = scan_list(&folders, sys.recycle_bin());
+        assert!(after.iter().all(|c| c.bytes == 0), "nothing left: {:?}", after.iter().map(|c| (c.id, c.bytes)).collect::<Vec<_>>());
+        assert!(root.join("UserTemp/running_installer.tmp").exists(), "the fresh temp file must stay");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     // The browser preview (src/mock.ts) reads the tweak table from src/mock-tweaks.json.
     // This test keeps that file in sync with TWEAKS: if it fails, run
     //   UPDATE_MOCK=1 cargo test
@@ -861,7 +1003,12 @@ mod tests {
             })
             .collect();
         let apps: Vec<MockApp> = APPS.iter().map(|a| MockApp { id: a.id, name: a.name, description: a.description }).collect();
-        let json = serde_json::to_string_pretty(&serde_json::json!({ "tweaks": tweaks, "apps": apps })).unwrap() + "\n";
+        let cleanups: Vec<serde_json::Value> = CLEANUPS
+            .iter()
+            .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "description": c.description, "selected": c.selected }))
+            .collect();
+        let json = serde_json::to_string_pretty(&serde_json::json!({ "tweaks": tweaks, "apps": apps, "cleanups": cleanups })).unwrap()
+            + "\n";
 
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/mock-tweaks.json");
         if std::env::var("UPDATE_MOCK").is_ok() {

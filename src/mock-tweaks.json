@@ -51,6 +51,50 @@
       "name": "Microsoft Teams"
     }
   ],
+  "cleanups": [
+    {
+      "description": "Files apps and Windows left in the Temp folders. Files from the last 24 hours and files in use are kept",
+      "id": "temp",
+      "name": "Temporary files",
+      "selected": true
+    },
+    {
+      "description": "Empties the Recycle Bin on every drive. Deleted files can't be restored afterwards",
+      "id": "recycle_bin",
+      "name": "Recycle Bin",
+      "selected": true
+    },
+    {
+      "description": "Update files Windows already downloaded (SoftwareDistribution\\Download). Updates that aren't installed yet are downloaded again",
+      "id": "update_cache",
+      "name": "Downloaded Windows updates",
+      "selected": true
+    },
+    {
+      "description": "Update pieces Windows keeps to share with other PCs",
+      "id": "delivery_optimization",
+      "name": "Delivery Optimization cache",
+      "selected": true
+    },
+    {
+      "description": "Memory dumps and Windows Error Reporting files from past crashes. Only needed to investigate those crashes",
+      "id": "error_reports",
+      "name": "Crash dumps and error reports",
+      "selected": true
+    },
+    {
+      "description": "Picture previews File Explorer saved. They're rebuilt when you open a folder again. Explorer keeps most of them in use: Restart Explorer first to clear all",
+      "id": "thumbnails",
+      "name": "Thumbnail cache",
+      "selected": false
+    },
+    {
+      "description": "Compiled shaders from DirectX and your GPU driver. Games rebuild them, so the first launch after cleaning can stutter or load longer",
+      "id": "shader_cache",
+      "name": "GPU shader cache",
+      "selected": false
+    }
+  ],
   "tweaks": [
     {
       "admin": true,

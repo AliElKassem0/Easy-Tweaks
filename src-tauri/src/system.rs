@@ -5,7 +5,9 @@
 // powercfg / schtasks / PowerShell) and a fake one here that keeps everything in memory and
 // prints what it would do. The fake is used on macOS and by the tests, so `cargo test`
 // never changes a real setting, not even on the Windows CI machine.
+use crate::cleanup::{Base, Tally};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 // System settings that are a single number. `System::get/set` read and write them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -54,6 +56,26 @@ pub trait System: Send {
 
     // Opens Task Manager on its "Startup apps" tab
     fn open_startup_apps(&self) -> Result<(), String>;
+
+    // Cleanup page: where a folder is on this PC (None = unknown), the Recycle Bin
+    // (bytes + item count) and the RAM lists
+    fn folder(&self, base: Base) -> Option<PathBuf>;
+    fn recycle_bin(&self) -> Result<Tally, String>;
+    fn empty_recycle_bin(&mut self) -> Result<(), String>;
+    fn memory(&self) -> Result<Memory, String>;
+    fn clear_standby(&mut self) -> Result<(), String>;
+}
+
+// How RAM is used right now, in bytes (like RAMMap or Resource Monitor show it).
+// cached = the "standby list": memory filled with recently used files and apps. Windows
+// hands it out instantly when an app needs memory, so Task Manager counts it as available.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Memory {
+    pub total: u64,
+    pub in_use: u64,
+    pub modified: u64, // changed data waiting to be written to disk
+    pub cached: u64,
+    pub free: u64,
 }
 
 // Finds the first GUID (8-4-4-4-12 hex digits) in a text, e.g. in powercfg's output.
@@ -94,6 +116,9 @@ pub struct FakeSystem {
     power: HashMap<(String, String), (u32, u32)>, // (plan, setting) -> (ac, dc)
     apps: Vec<String>,
     next_plan: u32,
+    folders: Option<PathBuf>, // fake Temp, AppData... folders (see with_fake_folders)
+    recycle: Tally,
+    memory: Memory,
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -116,7 +141,59 @@ impl FakeSystem {
             power: HashMap::new(),
             apps: apps.iter().map(|a| a.to_string()).collect(),
             next_plan: 1,
+            folders: None,
+            recycle: Tally { bytes: 1_840_000_000, files: 214, skipped: 0 },
+            memory: Memory {
+                total: 32 << 30,
+                in_use: 11_200 << 20,
+                modified: 300 << 20,
+                cached: 17_400 << 20,
+                free: 3_868 << 20,
+            },
         }
+    }
+
+    // Gives the fake real folders under `root`, filled with demo files, so the Cleanup page
+    // on macOS runs the same folder code as Windows. The files are "sparse": they report a
+    // size but take no disk space. They're only created where a folder is empty, so each
+    // app start has something to clean again.
+    pub fn with_fake_folders(mut self, root: PathBuf) -> Self {
+        use std::time::{Duration, SystemTime};
+        let three_days_ago = SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        let demo: &[(&str, &str, u64, bool)] = &[
+            // (folder, file name, size, old)
+            ("UserTemp", "setup_8f2a.tmp", 412 << 20, true),
+            ("UserTemp", "chrome_installer.log", 38 << 20, true),
+            ("UserTemp", "running_installer.tmp", 64 << 20, false), // too new: kept
+            ("Windows/Temp", "cab_4412_2.cab", 186 << 20, true),
+            ("Windows/SoftwareDistribution/Download/5f1c", "windows11.0-kb5044284-x64.cab", 1_240 << 20, true),
+            ("Windows/ServiceProfiles/NetworkService/AppData/Local/Microsoft/Windows/DeliveryOptimization/Cache/a1", "piece.bin", 655 << 20, true),
+            ("ProgramData/Microsoft/Windows/WER/ReportArchive/AppCrash_game.exe", "Report.wer", 2 << 20, true),
+            ("Windows/Minidump", "120226-10234-01.dmp", 1 << 20, true),
+            ("LocalAppData/Microsoft/Windows/Explorer", "thumbcache_256.db", 96 << 20, true),
+            ("LocalAppData/D3DSCache/3a9d", "shaders.idx", 310 << 20, true),
+            ("LocalAppData/NVIDIA/DXCache", "nv_cache.bin", 128 << 20, true),
+        ];
+        // Decide per folder BEFORE creating anything (otherwise its 2nd file would see the 1st)
+        let is_empty = |dir: &std::path::Path| std::fs::read_dir(dir).map(|mut d| d.next().is_none()).unwrap_or(true);
+        let empty: HashSet<&str> = demo.iter().map(|d| d.0).filter(|d| is_empty(&root.join(d))).collect();
+        for (dir, name, size, old) in demo {
+            if !empty.contains(dir) {
+                continue;
+            }
+            let dir = root.join(dir);
+            if std::fs::create_dir_all(&dir).is_err() {
+                continue;
+            }
+            if let Ok(f) = std::fs::File::create(dir.join(name)) {
+                let _ = f.set_len(*size);
+                if *old {
+                    let _ = f.set_modified(three_days_ago);
+                }
+            }
+        }
+        self.folders = Some(root);
+        self
     }
 }
 
@@ -227,6 +304,39 @@ impl System for FakeSystem {
 
     fn open_startup_apps(&self) -> Result<(), String> {
         println!("[fake system] open Task Manager > Startup apps");
+        Ok(())
+    }
+
+    fn folder(&self, base: Base) -> Option<PathBuf> {
+        let root = self.folders.as_ref()?;
+        Some(match base {
+            Base::UserTemp => root.join("UserTemp"),
+            Base::LocalAppData => root.join("LocalAppData"),
+            Base::Windows => root.join("Windows"),
+            Base::ProgramData => root.join("ProgramData"),
+        })
+    }
+
+    fn recycle_bin(&self) -> Result<Tally, String> {
+        Ok(self.recycle)
+    }
+
+    fn empty_recycle_bin(&mut self) -> Result<(), String> {
+        println!("[fake system] empty Recycle Bin");
+        self.recycle = Tally::default();
+        Ok(())
+    }
+
+    fn memory(&self) -> Result<Memory, String> {
+        Ok(self.memory)
+    }
+
+    fn clear_standby(&mut self) -> Result<(), String> {
+        println!("[fake system] clear standby list");
+        let m = &mut self.memory;
+        let kept = m.cached / 12; // Windows starts refilling right away
+        m.free += m.cached - kept;
+        m.cached = kept;
         Ok(())
     }
 }

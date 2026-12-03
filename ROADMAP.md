@@ -25,6 +25,7 @@ Added from a second feature list. Each tweak is still revertible from backups.js
 | Windows | Widgets (Win11 policy) · News and Interests (Win10 policy) · Chat button (Win11) |
 | Debloat | Activity history · Required diagnostic data only · Game DVR policy · Store apps in background · Edge startup boost / background / sleeping tabs · Chrome background · Remove built-in apps (one-off) |
 | Services | DiagTrack + 4 telemetry tasks · SysMain · Windows Search · Print Spooler · MapsBroker · Fax · Remote Registry · Insider service · Touch keyboard · Geolocation · Xbox services · BitLocker service (refused while a drive is protected) |
+| Cleanup | Scan + one-click clean: temp files (24 h+), Recycle Bin, downloaded updates, Delivery Optimization cache, crash dumps/error reports, thumbnail cache, GPU shader cache · RAM: in use / modified / cached / free, "Clear cached memory" (standby list, like ISLC/RAMMap, labeled honestly) |
 | Tips | XMP/EXPO · Startup apps (opens Task Manager) · Browser settings · Free SSD space · Per-app background permissions · WinUtil / O&O links (never run from the app) · Measuring results |
 
 Some items were on the Dropped list below. They're in now because the user asked for them,
@@ -41,7 +42,7 @@ Standby laptops, `TabletInputService` name on Windows 11.
 |---|---|
 | Commands | DNS → Cloudflare (browsing/privacy, not game ping) |
 | Sliders | Cursor speed · Double-click speed · Cursor blink rate · Menu delay |
-| One-off actions (label "can't be undone") | Flush DNS · Delete temp files · Disk Cleanup |
+| One-off actions (label "can't be undone") | Flush DNS · Windows component cleanup (`DISM /StartComponentCleanup`, takes minutes) · Windows.old |
 
 ## Dropped (myth, already default, or harmful)
 | Item | Why |
