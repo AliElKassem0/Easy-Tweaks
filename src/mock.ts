@@ -6,7 +6,7 @@
 // Windows 10-only tweaks are hidden, like `visible()` does in Rust.
 // Nothing here touches a registry.
 import data from "./mock-tweaks.json";
-import type { AppInfo, CleanupInfo, CleanupResult, Memory, RestorePoint, RunningApp, SessionSettings, SessionStep, TweakInfo } from "./types";
+import type { AppInfo, CleanupInfo, Finding, CleanupResult, Memory, RestorePoint, RunningApp, SessionSettings, SessionStep, TweakInfo } from "./types";
 
 type MockTweak = (typeof data.tweaks)[number];
 
@@ -52,6 +52,31 @@ let session: { started: number; steps: SessionStep[]; closed: RunningApp[] } | n
 
 // Restore points: one from a Windows update 3 days ago. Like Windows, one per 24 hours.
 const restorePoints: RestorePoint[] = [{ id: 41, created: Date.now() / 1000 - 3 * 86400, description: "Windows Modules Installer" }];
+
+// PC Checkup: the same "problem PC" as FakeSystem in Rust. Fixes change the result.
+let refreshFixed = false;
+function findings(): Finding[] {
+  const list: Finding[] = [
+    refreshFixed
+      ? { id: "refresh", status: "ok", title: "Monitors at their highest refresh rate", summary: "165 Hz", fix: null, fix_label: null }
+      : { id: "refresh:1", status: "bad", title: "Monitor runs at 60 Hz instead of 165 Hz", summary: "ASUS VG27AQ (2560×1440) supports up to 165 Hz. A higher refresh rate means smoother motion and less input lag in every game", fix: { kind: "refresh", device: "\\\\.\\DISPLAY1", hz: 165 }, fix_label: "Switch to 165 Hz" },
+    { id: "ram", status: "warn", title: "RAM probably runs at its default speed", summary: "32 GB DDR4 at 2133 MT/s. Gaming RAM is usually rated faster (DDR4-3200 to 3600 is common), but only runs that fast with XMP/EXPO turned on in the BIOS. Part number: F4-3600C16-16GVKC", fix: { kind: "page", page: "tips" }, fix_label: "How to turn on XMP" },
+    { id: "games_hdd", status: "warn", title: "Games on a hard drive", summary: "1 game folder on D: (HDD). Games on an SSD load much faster and stutter less when streaming in new areas. Steam can move games: Properties > Installed Files > Move install folder", fix: null, fix_label: null },
+    { id: "space:C", status: "warn", title: "Drive C: is almost full", summary: "38 GB free of 476 GB (8%). Windows updates and the page file need room here, and SSDs slow down when nearly full", fix: { kind: "page", page: "cleanup" }, fix_label: "Free up space" },
+    { id: "gpu_driver", status: "warn", title: "GPU driver is 8 months old", summary: "NVIDIA GeForce RTX 3070, driver 32.0.15.6094. New drivers often fix bugs and improve performance in recent games", fix: { kind: "link", url: "https://www.nvidia.com/en-us/drivers/", label: "NVIDIA" }, fix_label: "Get the NVIDIA driver" },
+    applied.has("game_dvr_master_off")
+      ? { id: "game_dvr", status: "ok", title: "Game DVR is off", summary: "", fix: null, fix_label: null }
+      : { id: "game_dvr", status: "warn", title: "Game DVR can record in the background", summary: "Windows' built-in game recording is on. If you don't use it, turning it off saves some GPU and disk work", fix: { kind: "tweak", id: "game_dvr_master_off", admin: false }, fix_label: "Turn off Game DVR" },
+    applied.has("hags_on")
+      ? { id: "hags", status: "ok", title: "GPU scheduling is on", summary: "", fix: null, fix_label: null }
+      : { id: "hags", status: "info", title: "Hardware-accelerated GPU scheduling is off", summary: "Can lower latency on supported GPUs (GeForce 10 / Radeon RX 5000 and newer); results differ per game", fix: { kind: "tweak", id: "hags_on", admin: true }, fix_label: "Turn on" },
+    { id: "power", status: "info", title: "Balanced power plan", summary: "Fine for most PCs. Ultimate Performance removes idle power saving, mainly useful on desktops", fix: { kind: "tweak", id: "ultimate_performance_plan", admin: true }, fix_label: "Use Ultimate Performance" },
+    { id: "windows", status: "ok", title: "Windows 11", summary: "Build 22631", fix: null, fix_label: null },
+    { id: "game_mode", status: "ok", title: "Game Mode is on", summary: "", fix: null, fix_label: null },
+  ];
+  const order = { bad: 0, warn: 1, info: 2, ok: 3 };
+  return list.sort((a, b) => order[a.status] - order[b.status]);
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let cpu = 18;
@@ -166,6 +191,13 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     }
     case "open_windows_tool":
       console.log("[mock] would open", args.tool);
+      return undefined as T;
+    case "run_checkup":
+      await sleep(2200);
+      return findings() as T;
+    case "set_refresh_rate":
+      await sleep(800);
+      refreshFixed = true;
       return undefined as T;
     case "open_startup_apps":
       console.log("[mock] would open Task Manager > Startup apps");

@@ -1,7 +1,7 @@
 // Shapes shared between the components. They match the structs Rust sends back.
 
-export type Page = "dashboard" | "session" | "performance" | "cleanup" | "input" | "visual" | "windows" | "debloat" | "services" | "tips";
-export type TweakPage = Exclude<Page, "dashboard" | "session" | "cleanup" | "tips">;
+export type Page = "dashboard" | "checkup" | "session" | "performance" | "cleanup" | "input" | "visual" | "windows" | "debloat" | "services" | "tips";
+export type TweakPage = Exclude<Page, "dashboard" | "checkup" | "session" | "cleanup" | "tips">;
 
 // Same shape as TweakInfo in lib.rs
 export type TweakInfo = {
@@ -55,3 +55,18 @@ export type RunningApp = { name: string; path: string; memory: number };
 
 // Windows restore points (RestorePoint in system.rs), newest first
 export type RestorePoint = { id: number; created: number; description: string };
+
+// PC Checkup (checkup.rs)
+export type Fix =
+  | { kind: "tweak"; id: string; admin: boolean }
+  | { kind: "page"; page: Page }
+  | { kind: "refresh"; device: string; hz: number }
+  | { kind: "link"; url: string; label: string };
+export type Finding = {
+  id: string;
+  status: "bad" | "warn" | "info" | "ok";
+  title: string;
+  summary: string;
+  fix: Fix | null;
+  fix_label: string | null;
+};

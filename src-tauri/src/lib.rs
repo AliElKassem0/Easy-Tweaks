@@ -1,4 +1,5 @@
 mod backups;
+mod checkup;
 mod cleanup;
 mod explorer;
 mod live;
@@ -789,6 +790,42 @@ fn open_windows_tool(tool: WindowsTool, state: tauri::State<Mutex<AppState>>) ->
     state.lock().unwrap().system.open_window(tool)
 }
 
+// ───────────────────────────── PC Checkup ─────────────────────────────
+
+fn checkup_in(s: &AppState) -> Vec<checkup::Finding> {
+    let sys = s.system.as_ref();
+    // A fact Windows can't give us is simply left out (its checks then don't appear)
+    let facts = checkup::Facts {
+        displays: sys.displays().unwrap_or_default(),
+        memory: sys.memory_modules().unwrap_or_default(),
+        drives: sys.drives().unwrap_or_default(),
+        libraries: sys.game_libraries().unwrap_or_default(),
+        gpus: sys.gpus().unwrap_or_default(),
+        build: s.build,
+        active_plan: sys.active_plan().ok(),
+        now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+    };
+    let mut findings = checkup::evaluate(&facts, s.registry.as_ref());
+    // Tell the page which fixes are system-wide: those offer a restore point first
+    for f in &mut findings {
+        if let Some(checkup::Fix::Tweak { id, admin }) = &mut f.fix {
+            *admin = find_tweak(id).map(needs_admin).unwrap_or(true);
+        }
+    }
+    findings
+}
+
+// Takes a few seconds (several PowerShell queries): runs on a background thread
+#[tauri::command(async)]
+fn run_checkup(state: tauri::State<Mutex<AppState>>) -> Vec<checkup::Finding> {
+    checkup_in(&state.lock().unwrap())
+}
+
+#[tauri::command(async)]
+fn set_refresh_rate(device: String, hz: u32, state: tauri::State<Mutex<AppState>>) -> Result<(), String> {
+    state.lock().unwrap().system.set_refresh_rate(&device, hz)
+}
+
 // ───────────────────────────── startup ─────────────────────────────
 
 // Windows build number, e.g. 19045 (Windows 10 22H2) or 22631 (Windows 11 23H2).
@@ -913,6 +950,8 @@ pub fn run() {
             restore_points,
             create_restore_point,
             open_windows_tool,
+            run_checkup,
+            set_refresh_rate,
             stats::live_stats,
             stats::system_info
         ])
@@ -1172,6 +1211,36 @@ mod tests {
         assert_eq!(points[0].description, "Easy Tweaks");
         assert!(create_restore_point_in(&mut sys).is_err(), "second one on the same day is skipped by Windows");
         assert_eq!(sys.restore_points().unwrap().len(), before + 1);
+    }
+
+    // The checkup against the fake "problem PC", then fixing the worst finding
+    #[test]
+    fn checkup_finds_and_fixes_the_slow_monitor() {
+        let mut s = state("checkup", Some(22631));
+        let out = checkup_in(&s);
+        assert_eq!(out[0].title, "Monitor runs at 60 Hz instead of 165 Hz");
+        for id in ["ram", "games_hdd", "space:C", "gpu_driver", "game_dvr"] {
+            assert!(out.iter().any(|f| f.id == id && f.status == checkup::Status::Warn), "expected a warning for {}", id);
+        }
+        let Some(checkup::Fix::Refresh { device, hz }) = out[0].fix.clone() else { panic!("no refresh fix") };
+        s.system.set_refresh_rate(&device, hz).unwrap();
+        let out = checkup_in(&s);
+        assert!(out.iter().any(|f| f.id == "refresh" && f.status == checkup::Status::Ok));
+        // System-wide fixes are marked, so the page offers a restore point for those only
+        let admin_of = |id: &str| {
+            out.iter().find_map(|f| match &f.fix {
+                Some(checkup::Fix::Tweak { id: t, admin }) if *t == id => Some(*admin),
+                _ => None,
+            })
+        };
+        assert_eq!(admin_of("game_dvr_master_off"), Some(false));
+        assert_eq!(admin_of("hags_on"), Some(true));
+        // Fix buttons that apply a tweak must name a real one
+        for f in &out {
+            if let Some(checkup::Fix::Tweak { id, .. }) = &f.fix {
+                assert!(find_tweak(id).is_ok(), "{} points to unknown tweak {}", f.id, id);
+            }
+        }
     }
 
     // The browser preview (src/mock.ts) reads the tweak table from src/mock-tweaks.json.

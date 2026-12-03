@@ -25,6 +25,7 @@ Added from a second feature list. Each tweak is still revertible from backups.js
 | Windows | Widgets (Win11 policy) · News and Interests (Win10 policy) · Chat button (Win11) |
 | Debloat | Activity history · Required diagnostic data only · Game DVR policy · Store apps in background · Edge startup boost / background / sleeping tabs · Chrome background · Remove built-in apps (one-off) |
 | Services | DiagTrack + 4 telemetry tasks · SysMain · Windows Search · Print Spooler · MapsBroker · Fax · Remote Registry · Insider service · Touch keyboard · Geolocation · Xbox services · BitLocker service (refused while a drive is protected) |
+| Checkup | Scan with findings sorted by severity and a Fix button: monitor below its highest refresh rate (switches it), RAM probably without XMP (DDR4 ≤ 2666 / DDR5 ≤ 4800; Windows can't read the kit's rating), games on an HDD (Steam libraryfolders.vdf + Epic manifests), drives almost full, GPU driver > 6 months, Windows 10 out of support, Game DVR, Game Mode, GPU scheduling, memory integrity (trade-off, only shown when on), power plan |
 | Dashboard | Safety net: newest Windows restore point, "Create restore point" (Checkpoint-Computer), open System Restore / System Protection. Before the first system-wide tweak per app start, offers to create one if none is from the last 24 h. Reports honestly when Windows skips it (one per 24 h, or protection off) |
 | Session | Game Session mode: Start / End. During a session: Ultimate Performance plan, standby list cleared once, chosen background apps closed (reopened as the normal user at the end), notifications paused (`ToastEnabled`), Windows Search + SysMain stopped. State saved to session.json after every step, so a crash mid-session can still be ended |
 | Cleanup | Scan + one-click clean: temp files (24 h+), Recycle Bin, downloaded updates, Delivery Optimization cache, crash dumps/error reports, thumbnail cache, GPU shader cache · RAM: in use / modified / cached / free, "Clear cached memory" (standby list, like ISLC/RAMMap, labeled honestly) |
@@ -35,7 +36,7 @@ with honest descriptions (no gain claims). Tweaks with a real risk have a warnin
 asks before applying them and Apply all skips them (memory compression, memory integrity,
 touch keyboard service, Xbox services, BitLocker service).
 
-To confirm on Windows: `ToastEnabled` = 0 pausing notifications without an Explorer restart, `explorer.exe <path>` reopening apps non-elevated, `TaskbarMn` / Widgets policy on 24H2, Defender's
+To confirm on Windows: Checkup facts (EnumDisplaySettings refresh rates, Get-PhysicalDisk MediaType per drive, Win32_PhysicalMemory ConfiguredClockSpeed), `ToastEnabled` = 0 pausing notifications without an Explorer restart, `explorer.exe <path>` reopening apps non-elevated, `TaskbarMn` / Widgets policy on 24H2, Defender's
 `ScanAvgCPULoadFactor` with Tamper Protection on, `powercfg -duplicatescheme` on Modern
 Standby laptops, `TabletInputService` name on Windows 11.
 

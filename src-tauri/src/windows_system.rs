@@ -5,6 +5,7 @@
 // Language: Windows prints these tools' output in the PC's language ("Bereit" instead of
 // "Ready"...). So we never match words, only things that look the same everywhere:
 // GUIDs, hex numbers like 0x00000001, "= 0", and PowerShell values (True/False, numbers).
+use crate::checkup::{steam_libraries, Display, Drive, Gpu, MemoryModule};
 use crate::cleanup::{Base, Tally};
 use crate::registry::{Hive, RegValue, Registry};
 use crate::session::RunningApp;
@@ -15,6 +16,10 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+use windows_sys::Win32::Graphics::Gdi::{
+    ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW,
+    DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, ENUM_CURRENT_SETTINGS,
+};
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES,
     TOKEN_PRIVILEGES, TOKEN_QUERY,
@@ -192,6 +197,71 @@ fn total_ram() -> Result<u64, String> {
         return Err(format!("Can't read total memory: {}", std::io::Error::last_os_error()));
     }
     Ok(status.ullTotalPhys)
+}
+
+// ── Monitors ──
+// Windows' text fields are fixed-size UTF-16 arrays ending in 0
+fn wide_to_string(w: &[u16]) -> String {
+    let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+    String::from_utf16_lossy(&w[..end])
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn new_devmode() -> DEVMODEW {
+    let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+    dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    dm
+}
+
+// Every refresh rate Windows offers for this output at the given resolution
+fn refresh_rates(device: &[u16], width: u32, height: u32) -> Vec<u32> {
+    let mut rates = Vec::new();
+    let mut mode = 0;
+    loop {
+        let mut dm = new_devmode();
+        if unsafe { EnumDisplaySettingsW(device.as_ptr(), mode, &mut dm) } == 0 {
+            break;
+        }
+        if dm.dmPelsWidth == width && dm.dmPelsHeight == height && !rates.contains(&dm.dmDisplayFrequency) {
+            rates.push(dm.dmDisplayFrequency);
+        }
+        mode += 1;
+    }
+    rates
+}
+
+fn list_displays() -> Vec<Display> {
+    let mut out = Vec::new();
+    for i in 0.. {
+        let mut adapter: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        adapter.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut adapter, 0) } == 0 {
+            break;
+        }
+        if adapter.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP == 0 {
+            continue; // not in use
+        }
+        let device = adapter.DeviceName; // e.g. \\.\DISPLAY1
+        let mut current = new_devmode();
+        if unsafe { EnumDisplaySettingsW(device.as_ptr(), ENUM_CURRENT_SETTINGS, &mut current) } == 0 {
+            continue;
+        }
+        // Asking again with the output's name gives the monitor connected to it
+        let mut monitor: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        monitor.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        let name = if unsafe { EnumDisplayDevicesW(device.as_ptr(), 0, &mut monitor, 0) } != 0 {
+            wide_to_string(&monitor.DeviceString)
+        } else {
+            wide_to_string(&adapter.DeviceString)
+        };
+        let (w, h) = (current.dmPelsWidth, current.dmPelsHeight);
+        let max_hz = refresh_rates(&device, w, h).into_iter().max().unwrap_or(current.dmDisplayFrequency);
+        out.push(Display { device: wide_to_string(&device), name, width: w, height: h, hz: current.dmDisplayFrequency, max_hz });
+    }
+    out
 }
 
 fn env_path(var: &str) -> Option<PathBuf> {
@@ -464,6 +534,123 @@ impl System for WindowsSystem {
             description.replace('\'', "")
         ))
         .map(drop)
+    }
+
+    fn displays(&self) -> Result<Vec<Display>, String> {
+        Ok(list_displays())
+    }
+
+    // Same as Settings > Display > Advanced display > Refresh rate. Only rates Windows
+    // itself lists for this monitor at the current resolution are accepted.
+    fn set_refresh_rate(&mut self, device: &str, hz: u32) -> Result<(), String> {
+        let d = list_displays().into_iter().find(|d| d.device == device).ok_or("Unknown monitor")?;
+        let name = wide(device);
+        if !refresh_rates(&name, d.width, d.height).contains(&hz) {
+            return Err(format!("{} doesn't offer {} Hz at {}×{}", d.name, hz, d.width, d.height));
+        }
+        let mut dm = new_devmode();
+        unsafe { EnumDisplaySettingsW(name.as_ptr(), ENUM_CURRENT_SETTINGS, &mut dm) };
+        dm.dmDisplayFrequency = hz;
+        dm.dmFields = DM_DISPLAYFREQUENCY; // change only the refresh rate
+        let r = unsafe { ChangeDisplaySettingsExW(name.as_ptr(), &dm, std::ptr::null_mut(), CDS_UPDATEREGISTRY, std::ptr::null()) };
+        if r != DISP_CHANGE_SUCCESSFUL {
+            return Err(format!("Windows refused the change (code {})", r));
+        }
+        Ok(())
+    }
+
+    // SMBIOSMemoryType: 24 = DDR3, 26 = DDR4, 30 = LPDDR4, 34 = DDR5, 35 = LPDDR5
+    fn memory_modules(&self) -> Result<Vec<MemoryModule>, String> {
+        let out = powershell(
+            "Get-CimInstance Win32_PhysicalMemory | ForEach-Object { '{0}|{1}|{2}|{3}' -f \
+             $_.Capacity, $_.ConfiguredClockSpeed, $_.SMBIOSMemoryType, \"$($_.PartNumber)\".Trim() }",
+        )?;
+        Ok(out
+            .lines()
+            .filter_map(|l| {
+                let p: Vec<&str> = l.trim().splitn(4, '|').collect();
+                Some(MemoryModule {
+                    capacity: p.first()?.parse().ok()?,
+                    configured_mts: p.get(1)?.parse().unwrap_or(0),
+                    kind: match p.get(2)?.parse::<u32>().unwrap_or(0) {
+                        24 => "DDR3",
+                        26 => "DDR4",
+                        30 => "LPDDR4",
+                        34 => "DDR5",
+                        35 => "LPDDR5",
+                        _ => "",
+                    }
+                    .into(),
+                    part: p.get(3).unwrap_or(&"").to_string(),
+                })
+            })
+            .collect())
+    }
+
+    // Fixed drives with a letter: size, free space, and SSD or HDD (MediaType is
+    // "SSD" / "HDD" / "Unspecified" in every language)
+    fn drives(&self) -> Result<Vec<Drive>, String> {
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).trim_end_matches(':').to_uppercase();
+        let out = powershell(
+            "Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' } | ForEach-Object { \
+               $media = try { $n = (Get-Partition -DriveLetter $_.DriveLetter).DiskNumber; \
+                 (Get-PhysicalDisk | Where-Object DeviceId -eq \"$n\").MediaType } catch { '' }; \
+               '{0}|{1}|{2}|{3}' -f $_.DriveLetter, $_.Size, $_.SizeRemaining, $media }",
+        )?;
+        Ok(out
+            .lines()
+            .filter_map(|l| {
+                let p: Vec<&str> = l.trim().splitn(4, '|').collect();
+                let letter = p.first()?.to_uppercase();
+                Some(Drive {
+                    system: letter == system,
+                    letter,
+                    size: p.get(1)?.parse().ok()?,
+                    free: p.get(2)?.parse().ok()?,
+                    ssd: match p.get(3).map(|m| m.trim()) {
+                        Some("SSD") => Some(true),
+                        Some("HDD") => Some(false),
+                        _ => None,
+                    },
+                })
+            })
+            .collect())
+    }
+
+    // Steam: SteamPath in the registry, then steamapps\libraryfolders.vdf lists every library.
+    // Epic: one small JSON file per game in ProgramData\Epic\...\Manifests.
+    fn game_libraries(&self) -> Result<Vec<String>, String> {
+        let mut libs = Vec::new();
+        if let Ok(Some(RegValue::Sz(steam))) = WindowsRegistry.read(Hive::Cu, r"Software\Valve\Steam", "SteamPath") {
+            let vdf = PathBuf::from(steam.replace('/', "\\")).join(r"steamapps\libraryfolders.vdf");
+            if let Ok(text) = std::fs::read_to_string(vdf) {
+                libs.extend(steam_libraries(&text));
+            }
+        }
+        if let Some(data) = env_path("ProgramData") {
+            let manifests = data.join(r"Epic\EpicGamesLauncher\Data\Manifests");
+            for entry in std::fs::read_dir(manifests).into_iter().flatten().flatten() {
+                let json = std::fs::read_to_string(entry.path()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+                if let Some(loc) = json.as_ref().and_then(|j| j["InstallLocation"].as_str()) {
+                    libs.push(loc.to_string());
+                }
+            }
+        }
+        Ok(libs)
+    }
+
+    fn gpus(&self) -> Result<Vec<Gpu>, String> {
+        let out = powershell(
+            "Get-CimInstance Win32_VideoController | ForEach-Object { '{0}|{1}|{2}' -f $_.Name, $_.DriverVersion, \
+             $(if ($_.DriverDate) { ([DateTimeOffset]$_.DriverDate).ToUnixTimeSeconds() } else { 0 }) }",
+        )?;
+        Ok(out
+            .lines()
+            .filter_map(|l| {
+                let p: Vec<&str> = l.trim().splitn(3, '|').collect();
+                Some(Gpu { name: p.first()?.to_string(), driver: p.get(1)?.to_string(), driver_date: p.get(2)?.parse().unwrap_or(0) })
+            })
+            .collect())
     }
 
     fn open_window(&self, window: WindowsTool) -> Result<(), String> {

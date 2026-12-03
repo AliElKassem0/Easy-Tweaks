@@ -9,15 +9,17 @@ import type { Page, SessionView } from "./types";
 import { Dashboard } from "./components/Dashboard";
 import { TweakList } from "./components/TweakList";
 import { PageHeader } from "./components/PageHeader";
-import { BroomIcon, BulbIcon, CogIcon, GamepadIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
+import { BroomIcon, BulbIcon, CogIcon, GamepadIcon, PulseIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
 import { Tips } from "./components/Tips";
 import { Cleanup } from "./components/Cleanup";
 import { Session } from "./components/Session";
+import { Checkup } from "./components/Checkup";
 
 // `hue` tints the animated background per page (an HSL hue, 0–360).
 // The accent color of the controls stays crimson everywhere, so the app keeps one identity.
 const pages: { id: Page; label: string; Icon: React.ComponentType<{ size?: number }>; hue: number }[] = [
   { id: "dashboard", label: "Dashboard", Icon: GaugeIcon, hue: 350 },
+  { id: "checkup", label: "Checkup", Icon: PulseIcon, hue: 190 },
   { id: "session", label: "Session", Icon: GamepadIcon, hue: 140 },
   { id: "performance", label: "Performance", Icon: RocketIcon, hue: 8 },
   { id: "cleanup", label: "Cleanup", Icon: BroomIcon, hue: 160 },
@@ -111,6 +113,11 @@ function App() {
                 <>
                   <PageHeader kicker="System online" title="Dashboard" />
                   <Dashboard />
+                </>
+              ) : page === "checkup" ? (
+                <>
+                  <PageHeader kicker="Find what's holding your PC back" title="Checkup" />
+                  <Checkup onNavigate={setPage} />
                 </>
               ) : page === "session" ? (
                 <>

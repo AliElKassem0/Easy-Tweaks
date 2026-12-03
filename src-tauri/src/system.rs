@@ -5,6 +5,7 @@
 // powercfg / schtasks / PowerShell) and a fake one here that keeps everything in memory and
 // prints what it would do. The fake is used on macOS and by the tests, so `cargo test`
 // never changes a real setting, not even on the Windows CI machine.
+use crate::checkup::{Display, Drive, Gpu, MemoryModule};
 use crate::cleanup::{Base, Tally};
 use crate::session::RunningApp;
 use std::collections::{HashMap, HashSet};
@@ -78,6 +79,14 @@ pub trait System: Send {
     fn restore_points(&self) -> Result<Vec<RestorePoint>, String>;
     fn create_restore_point(&mut self, description: &str) -> Result<(), String>;
     fn open_window(&self, window: WindowsTool) -> Result<(), String>;
+
+    // PC Checkup facts
+    fn displays(&self) -> Result<Vec<Display>, String>;
+    fn set_refresh_rate(&mut self, device: &str, hz: u32) -> Result<(), String>;
+    fn memory_modules(&self) -> Result<Vec<MemoryModule>, String>;
+    fn drives(&self) -> Result<Vec<Drive>, String>;
+    fn game_libraries(&self) -> Result<Vec<String>, String>; // Steam / Epic game folders
+    fn gpus(&self) -> Result<Vec<Gpu>, String>;
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -151,6 +160,7 @@ pub struct FakeSystem {
     running: Vec<RunningApp>,
     services: HashSet<String>, // running services
     restore_points: Vec<RestorePoint>,
+    displays: Vec<Display>,
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -204,6 +214,15 @@ impl FakeSystem {
                     .map(|d| d.as_secs() - 3 * 24 * 3600)
                     .unwrap_or(0),
                 description: "Windows Modules Installer".into(),
+            }],
+            // A 165 Hz monitor left at 60 Hz: the classic
+            displays: vec![Display {
+                device: r"\\.\DISPLAY1".into(),
+                name: "ASUS VG27AQ".into(),
+                width: 2560,
+                height: 1440,
+                hz: 60,
+                max_hz: 165,
             }],
         }
     }
@@ -429,6 +448,41 @@ impl System for FakeSystem {
     fn open_window(&self, window: WindowsTool) -> Result<(), String> {
         println!("[fake system] open {:?}", window);
         Ok(())
+    }
+
+    // A typical "problem PC": slow monitor setting, RAM without XMP, games on an HDD,
+    // full system drive, 8-month-old GPU driver
+    fn displays(&self) -> Result<Vec<Display>, String> {
+        Ok(self.displays.clone())
+    }
+
+    fn set_refresh_rate(&mut self, device: &str, hz: u32) -> Result<(), String> {
+        println!("[fake system] {} -> {} Hz", device, hz);
+        let d = self.displays.iter_mut().find(|d| d.device == device).ok_or("Unknown monitor")?;
+        d.hz = hz;
+        Ok(())
+    }
+
+    fn memory_modules(&self) -> Result<Vec<MemoryModule>, String> {
+        let stick = MemoryModule { capacity: 16 << 30, configured_mts: 2133, kind: "DDR4".into(), part: "F4-3600C16-16GVKC".into() };
+        Ok(vec![stick.clone(), stick])
+    }
+
+    fn drives(&self) -> Result<Vec<Drive>, String> {
+        Ok(vec![
+            Drive { letter: "C".into(), ssd: Some(true), size: 476 << 30, free: 38 << 30, system: true },
+            Drive { letter: "D".into(), ssd: Some(false), size: 1863 << 30, free: 712 << 30, system: false },
+            Drive { letter: "E".into(), ssd: Some(true), size: 931 << 30, free: 402 << 30, system: false },
+        ])
+    }
+
+    fn game_libraries(&self) -> Result<Vec<String>, String> {
+        Ok(vec![r"C:\Program Files (x86)\Steam".into(), r"D:\SteamLibrary".into(), r"E:\Epic Games".into()])
+    }
+
+    fn gpus(&self) -> Result<Vec<Gpu>, String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        Ok(vec![Gpu { name: "NVIDIA GeForce RTX 3070".into(), driver: "32.0.15.6094".into(), driver_date: now - 240 * 86_400 }])
     }
 
     fn clear_standby(&mut self) -> Result<(), String> {

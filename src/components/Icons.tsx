@@ -150,3 +150,9 @@ export const GamepadIcon = () => (
     <circle cx="17.5" cy="13" r=".8" />
   </Icon>
 );
+
+export const PulseIcon = () => (
+  <Icon>
+    <path d="M3 12h4l2.5-6 4 12 2.5-6H21" />
+  </Icon>
+);
