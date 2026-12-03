@@ -9,11 +9,14 @@ import type { Page, SessionView } from "./types";
 import { Dashboard } from "./components/Dashboard";
 import { TweakList } from "./components/TweakList";
 import { PageHeader } from "./components/PageHeader";
-import { BroomIcon, BulbIcon, CogIcon, GamepadIcon, PulseIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
+import { BroomIcon, BulbIcon, CogIcon, GamepadIcon, GearIcon, PulseIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
 import { Tips } from "./components/Tips";
 import { Cleanup } from "./components/Cleanup";
 import { Session } from "./components/Session";
 import { Checkup } from "./components/Checkup";
+import { Settings } from "./components/Settings";
+import { RequiredUpdate, UpdatePill, WhatsNew } from "./components/Updates";
+import { autoCheck, checkForUpdate, updatesSupported, whatsNew, type UpdateInfo } from "./updater";
 
 // `hue` tints the animated background per page (an HSL hue, 0–360).
 // The accent color of the controls stays crimson everywhere, so the app keeps one identity.
@@ -29,6 +32,7 @@ const pages: { id: Page; label: string; Icon: React.ComponentType<{ size?: numbe
   { id: "debloat", label: "Debloat", Icon: ShieldIcon, hue: 195 },
   { id: "services", label: "Services", Icon: CogIcon, hue: 225 },
   { id: "tips", label: "Tips", Icon: BulbIcon, hue: 45 },
+  { id: "settings", label: "Settings", Icon: GearIcon, hue: 260 }, // shown at the bottom of the rail
 ];
 
 // The mouse position over the window, as CSS variables, for the spotlight that
@@ -64,6 +68,16 @@ function App() {
     call<SessionView>("session_status").then((v) => setSession(v.active?.started ?? null), () => {});
   }, []);
 
+  // Updates. At startup: show "What's new" once after an update, then (unless turned off in
+  // Settings) look for a newer version. A failed check (offline...) is simply ignored:
+  // the app never blocks because it couldn't reach GitHub.
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [notes, setNotes] = useState<{ version: string; notes: string } | null>(null);
+  useEffect(() => {
+    whatsNew().then(setNotes, () => {});
+    if (autoCheck() && updatesSupported) checkForUpdate().then(setUpdate, () => {});
+  }, []);
+
   return (
     // reducedMotion="user": if Windows' "Animation effects" is off, motion skips the
     // movement and only fades. The CSS animations check the same setting (bottom of App.css).
@@ -76,7 +90,7 @@ function App() {
             <div className="logo-ring" />
             <span>ET</span>
           </div>
-          {pages.map((p) => (
+          {pages.filter((p) => p.id !== "settings").map((p) => (
             <button
               key={p.id}
               className={`rail-item ${page === p.id ? "active" : ""} ${p.id === "session" && session ? "live" : ""}`}
@@ -94,6 +108,19 @@ function App() {
             </button>
           ))}
           <div className="rail-spacer" />
+          {/* Settings sits at the bottom, with a dot when an update is waiting */}
+          <button
+            className={`rail-item rail-settings ${page === "settings" ? "active" : ""}`}
+            onClick={() => setPage("settings")}
+            aria-current={page === "settings" ? "page" : undefined}
+          >
+            {page === "settings" && (
+              <motion.span className="rail-glow" layoutId="rail-glow" transition={{ type: "spring", stiffness: 420, damping: 32 }} />
+            )}
+            <span className="rail-icon"><GearIcon /></span>
+            <span className="rail-label">Settings</span>
+            {update && <span className="live-dot update" aria-label="Update available" />}
+          </button>
           {!inTauri && <div className="preview-badge" title="Running in a browser: data comes from src/mock.ts">Preview</div>}
         </nav>
 
@@ -113,6 +140,11 @@ function App() {
                 <>
                   <PageHeader kicker="System online" title="Dashboard" />
                   <Dashboard />
+                </>
+              ) : page === "settings" ? (
+                <>
+                  <PageHeader kicker="Updates and more" title="Settings" />
+                  <Settings update={update} setUpdate={setUpdate} />
                 </>
               ) : page === "checkup" ? (
                 <>
@@ -141,6 +173,10 @@ function App() {
           </AnimatePresence>
         </main>
       </div>
+      {/* The pill hides on the Settings page, which shows the update itself */}
+      <UpdatePill update={page === "settings" ? null : update} onOpen={() => setPage("settings")} />
+      <WhatsNew info={notes} onClose={() => setNotes(null)} />
+      <RequiredUpdate update={update} />
     </MotionConfig>
   );
 }

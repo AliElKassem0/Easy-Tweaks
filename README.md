@@ -110,6 +110,8 @@ Each one is a single toggle. Badges show **when** it takes effect (live / Explor
 2. **"Windows protected your PC"?** The app isn't code-signed (that needs a paid certificate), so SmartScreen warns about it. Click **More info → Run anyway**.
 3. **Click Yes** at the admin prompt. Easy Tweaks runs as administrator so it can change system-wide settings, services and power plans; Windows asks every time it starts.
 
+**Updating:** from v0.3.0 on, the app updates itself. **Settings → Check for updates** (or the green pill when a new version is out) downloads the new version, checks its signature and installs it; afterwards a *What's new* dialog shows the changes. Coming from v0.2.0 or older? Install v0.3.0 once by hand.
+
 > [!TIP]
 > Start with **Checkup**. On many PCs the biggest win isn't a tweak at all: it's a monitor stuck at 60 Hz or RAM running without XMP.
 
@@ -164,6 +166,8 @@ flowchart LR
 | `src-tauri/src/registry.rs` · `windows_registry.rs` | Registry access (fake / real) |
 | `src-tauri/src/live.rs` | Pushes 8 settings live via `SystemParametersInfo` |
 | `src-tauri/app.manifest` | Makes the app start as administrator |
+| `src/updater.ts` · `src/components/Updates.tsx` | Update check, install, *What's new* and *Update required* |
+| `CHANGELOG.md` · `MINIMUM_VERSION` | Release notes per version, and the oldest version still allowed to run |
 | `src/components/` | The React pages and widgets |
 | `src/mock.ts` · `src/mock-tweaks.json` | Fake backend for the browser preview |
 
@@ -186,7 +190,15 @@ cargo test --manifest-path src-tauri/Cargo.toml
 > [!NOTE]
 > After changing `tweaks.rs`, run `UPDATE_MOCK=1 cargo test` in `src-tauri` so the browser preview gets the same tweaks. CI fails if you forget.
 
-Every push to `main` is built and tested on Windows by GitHub Actions. Pushing a version tag (`git tag v0.3.0 && git push origin v0.3.0`) also publishes a release with the installer.
+Every push to `main` is built and tested on Windows by GitHub Actions.
+
+**Releasing a new version**
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
+2. Add a `## vX.Y.Z` section to [CHANGELOG.md](CHANGELOG.md): it becomes the release notes and the in-app *What's new*.
+3. Only if older versions must not be used anymore: put the new version in `MINIMUM_VERSION` (they then show *Update required*, with *Revert everything* still available).
+4. `git tag vX.Y.Z && git push origin vX.Y.Z`. CI builds, signs the installer and publishes the release with `latest.json`, which the app's updater reads.
+
+Signing needs two repository secrets, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (made with `npm run tauri signer generate`). The matching public key is in `tauri.conf.json`; the app refuses any update not signed with that key.
 
 <br>
 

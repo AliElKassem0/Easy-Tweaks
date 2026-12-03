@@ -1,7 +1,7 @@
 // Shapes shared between the components. They match the structs Rust sends back.
 
-export type Page = "dashboard" | "checkup" | "session" | "performance" | "cleanup" | "input" | "visual" | "windows" | "debloat" | "services" | "tips";
-export type TweakPage = Exclude<Page, "dashboard" | "checkup" | "session" | "cleanup" | "tips">;
+export type Page = "dashboard" | "checkup" | "session" | "performance" | "cleanup" | "input" | "visual" | "windows" | "debloat" | "services" | "tips" | "settings";
+export type TweakPage = Exclude<Page, "dashboard" | "checkup" | "session" | "cleanup" | "tips" | "settings">;
 
 // Same shape as TweakInfo in lib.rs
 export type TweakInfo = {

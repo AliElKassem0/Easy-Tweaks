@@ -758,6 +758,36 @@ fn end_session(state: tauri::State<Mutex<AppState>>) -> Result<SessionEnd, Strin
     end_session_in(&mut state.lock().unwrap())
 }
 
+// ───────────────────────────── revert everything ─────────────────────────────
+
+#[derive(serde::Serialize)]
+struct RevertReport {
+    reverted: Vec<&'static str>,      // tweak names
+    failed: Vec<(&'static str, String)>, // tweak name, error
+}
+
+// Undo every tweak Easy Tweaks has applied (= every tweak with a backup). Used on the
+// Settings page and on the "update required" screen, so you can always undo your changes,
+// whether or not you update.
+fn revert_everything_in(s: &mut AppState) -> RevertReport {
+    let mut report = RevertReport { reverted: Vec::new(), failed: Vec::new() };
+    let ids: Vec<String> = s.backups.keys().cloned().collect();
+    for id in ids {
+        let Ok(tweak) = find_tweak(&id) else { continue };
+        match revert(s, tweak) {
+            Ok(()) => report.reverted.push(tweak.name),
+            Err(e) => report.failed.push((tweak.name, e)),
+        }
+    }
+    report.reverted.sort();
+    report
+}
+
+#[tauri::command(async)]
+fn revert_everything(state: tauri::State<Mutex<AppState>>) -> RevertReport {
+    revert_everything_in(&mut state.lock().unwrap())
+}
+
 // ───────────────────────────── restore points ─────────────────────────────
 
 #[tauri::command(async)]
@@ -901,6 +931,10 @@ fn fake_system() -> system::FakeSystem {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // Updates: checks latest.json on GitHub, verifies the signature, installs.
+        // process: lets the page restart the app after an update.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(stats::Stats::new())
         // setup runs once at startup. We need the app handle to find the app data folder,
         // so the state is created here instead of before the Builder.
@@ -952,6 +986,7 @@ pub fn run() {
             open_windows_tool,
             run_checkup,
             set_refresh_rate,
+            revert_everything,
             stats::live_stats,
             stats::system_info
         ])
@@ -1241,6 +1276,22 @@ mod tests {
                 assert!(find_tweak(id).is_ok(), "{} points to unknown tweak {}", f.id, id);
             }
         }
+    }
+
+    // "Revert everything" undoes every applied tweak and leaves no backups behind
+    #[test]
+    fn revert_everything_undoes_all_tweaks() {
+        let mut s = state("revert-all", None);
+        let before = fake_registry().read(Hive::Cu, r"Control Panel\Desktop", "MenuShowDelay").unwrap();
+        for id in ["menu_delay_off", "show_file_extensions", "sysmain_off", "ultimate_performance_plan"] {
+            apply(&mut s, find_tweak(id).unwrap()).unwrap();
+        }
+        let report = revert_everything_in(&mut s);
+        assert_eq!(report.reverted.len(), 4, "{:?}", report.failed);
+        assert!(s.backups.is_empty());
+        assert_eq!(s.registry.read(Hive::Cu, r"Control Panel\Desktop", "MenuShowDelay").unwrap(), before);
+        assert_eq!(s.system.active_plan().unwrap(), BALANCED);
+        let _ = std::fs::remove_file(&s.backup_path);
     }
 
     // The browser preview (src/mock.ts) reads the tweak table from src/mock-tweaks.json.

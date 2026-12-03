@@ -199,6 +199,12 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       await sleep(800);
       refreshFixed = true;
       return undefined as T;
+    case "revert_everything": {
+      await sleep(900);
+      const names = data.tweaks.filter((t) => applied.has(t.id)).map((t) => t.name);
+      applied.clear();
+      return { reverted: names, failed: [] } as T;
+    }
     case "open_startup_apps":
       console.log("[mock] would open Task Manager > Startup apps");
       return undefined as T;
