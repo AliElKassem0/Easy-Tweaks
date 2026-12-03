@@ -25,6 +25,7 @@ Added from a second feature list. Each tweak is still revertible from backups.js
 | Windows | Widgets (Win11 policy) · News and Interests (Win10 policy) · Chat button (Win11) |
 | Debloat | Activity history · Required diagnostic data only · Game DVR policy · Store apps in background · Edge startup boost / background / sleeping tabs · Chrome background · Remove built-in apps (one-off) |
 | Services | DiagTrack + 4 telemetry tasks · SysMain · Windows Search · Print Spooler · MapsBroker · Fax · Remote Registry · Insider service · Touch keyboard · Geolocation · Xbox services · BitLocker service (refused while a drive is protected) |
+| Session | Game Session mode: Start / End. During a session: Ultimate Performance plan, standby list cleared once, chosen background apps closed (reopened as the normal user at the end), notifications paused (`ToastEnabled`), Windows Search + SysMain stopped. State saved to session.json after every step, so a crash mid-session can still be ended |
 | Cleanup | Scan + one-click clean: temp files (24 h+), Recycle Bin, downloaded updates, Delivery Optimization cache, crash dumps/error reports, thumbnail cache, GPU shader cache · RAM: in use / modified / cached / free, "Clear cached memory" (standby list, like ISLC/RAMMap, labeled honestly) |
 | Tips | XMP/EXPO · Startup apps (opens Task Manager) · Browser settings · Free SSD space · Per-app background permissions · WinUtil / O&O links (never run from the app) · Measuring results |
 
@@ -33,7 +34,7 @@ with honest descriptions (no gain claims). Tweaks with a real risk have a warnin
 asks before applying them and Apply all skips them (memory compression, memory integrity,
 touch keyboard service, Xbox services, BitLocker service).
 
-To confirm on Windows: `TaskbarMn` / Widgets policy on 24H2, Defender's
+To confirm on Windows: `ToastEnabled` = 0 pausing notifications without an Explorer restart, `explorer.exe <path>` reopening apps non-elevated, `TaskbarMn` / Widgets policy on 24H2, Defender's
 `ScanAvgCPULoadFactor` with Tamper Protection on, `powercfg -duplicatescheme` on Modern
 Standby laptops, `TabletInputService` name on Windows 11.
 

@@ -6,6 +6,7 @@
 // prints what it would do. The fake is used on macOS and by the tests, so `cargo test`
 // never changes a real setting, not even on the Windows CI machine.
 use crate::cleanup::{Base, Tally};
+use crate::session::RunningApp;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -64,6 +65,13 @@ pub trait System: Send {
     fn empty_recycle_bin(&mut self) -> Result<(), String>;
     fn memory(&self) -> Result<Memory, String>;
     fn clear_standby(&mut self) -> Result<(), String>;
+
+    // Game Session: running apps (outside the Windows folder, grouped by exe name),
+    // closing one, starting one again as the normal user, and whether a service runs
+    fn running_apps(&self) -> Result<Vec<RunningApp>, String>;
+    fn close_app(&mut self, name: &str) -> Result<(), String>;
+    fn launch_app(&mut self, path: &str) -> Result<(), String>;
+    fn service_running(&self, name: &str) -> Result<bool, String>;
 }
 
 // How RAM is used right now, in bytes (like RAMMap or Resource Monitor show it).
@@ -119,6 +127,8 @@ pub struct FakeSystem {
     folders: Option<PathBuf>, // fake Temp, AppData... folders (see with_fake_folders)
     recycle: Tally,
     memory: Memory,
+    running: Vec<RunningApp>,
+    services: HashSet<String>, // running services
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -150,6 +160,20 @@ impl FakeSystem {
                 cached: 17_400 << 20,
                 free: 3_868 << 20,
             },
+            running: [
+                ("chrome.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe", 1_350u64 << 20),
+                ("ms-teams.exe", r"C:\Program Files\WindowsApps\MSTeams\ms-teams.exe", 640 << 20),
+                ("Discord.exe", r"C:\Users\Ali\AppData\Local\Discord\app-1.0.9170\Discord.exe", 410 << 20),
+                ("Spotify.exe", r"C:\Users\Ali\AppData\Roaming\Spotify\Spotify.exe", 320 << 20),
+                ("steam.exe", r"C:\Program Files (x86)\Steam\steam.exe", 260 << 20),
+                ("Creative Cloud.exe", r"C:\Program Files\Adobe\Adobe Creative Cloud\ACC\Creative Cloud.exe", 230 << 20),
+                ("OneDrive.exe", r"C:\Users\Ali\AppData\Local\Microsoft\OneDrive\OneDrive.exe", 180 << 20),
+                ("PhoneExperienceHost.exe", r"C:\Program Files\WindowsApps\Microsoft.YourPhone\PhoneExperienceHost.exe", 95 << 20),
+            ]
+            .into_iter()
+            .map(|(name, path, memory)| RunningApp { name: name.into(), path: path.into(), memory })
+            .collect(),
+            services: HashSet::from(["WSearch".to_string(), "SysMain".to_string()]),
         }
     }
 
@@ -280,11 +304,13 @@ impl System for FakeSystem {
 
     fn stop_service(&mut self, name: &str) -> Result<(), String> {
         println!("[fake system] stop service {}", name);
+        self.services.remove(name);
         Ok(())
     }
 
     fn start_service(&mut self, name: &str) -> Result<(), String> {
         println!("[fake system] start service {}", name);
+        self.services.insert(name.to_string());
         Ok(())
     }
 
@@ -329,6 +355,27 @@ impl System for FakeSystem {
 
     fn memory(&self) -> Result<Memory, String> {
         Ok(self.memory)
+    }
+
+    fn running_apps(&self) -> Result<Vec<RunningApp>, String> {
+        Ok(self.running.clone())
+    }
+
+    fn close_app(&mut self, name: &str) -> Result<(), String> {
+        println!("[fake system] close {}", name);
+        self.running.retain(|a| !a.name.eq_ignore_ascii_case(name));
+        Ok(())
+    }
+
+    fn launch_app(&mut self, path: &str) -> Result<(), String> {
+        println!("[fake system] start {} (as the normal user)", path);
+        let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_string();
+        self.running.push(RunningApp { name, path: path.into(), memory: 150 << 20 });
+        Ok(())
+    }
+
+    fn service_running(&self, name: &str) -> Result<bool, String> {
+        Ok(self.services.contains(name))
     }
 
     fn clear_standby(&mut self) -> Result<(), String> {

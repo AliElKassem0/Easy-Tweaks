@@ -7,6 +7,7 @@
 // GUIDs, hex numbers like 0x00000001, "= 0", and PowerShell values (True/False, numbers).
 use crate::cleanup::{Base, Tally};
 use crate::registry::{Hive, RegValue, Registry};
+use crate::session::RunningApp;
 use crate::system::{find_guid, Memory, Sys, System};
 use crate::windows_registry::WindowsRegistry;
 use std::ffi::c_void;
@@ -376,6 +377,60 @@ impl System for WindowsSystem {
             return Err(format!("Can't clear the standby list (NTSTATUS 0x{:08X})", status as u32));
         }
         Ok(())
+    }
+
+    // Every process outside the Windows folder, grouped by exe name (Chrome runs as
+    // dozens of chrome.exe processes: shown once, memory added up), biggest first
+    fn running_apps(&self) -> Result<Vec<RunningApp>, String> {
+        let windows_dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let me = std::process::id();
+        let mut apps: Vec<RunningApp> = Vec::new();
+        for p in sys.processes().values() {
+            let Some(exe) = p.exe() else { continue };
+            let path = exe.to_string_lossy().to_string();
+            if p.pid().as_u32() == me || path.to_lowercase().starts_with(&windows_dir) {
+                continue;
+            }
+            let name = p.name().to_string_lossy().to_string();
+            match apps.iter_mut().find(|a| a.name.eq_ignore_ascii_case(&name)) {
+                Some(a) => a.memory += p.memory(),
+                None => apps.push(RunningApp { name, path, memory: p.memory() }),
+            }
+        }
+        apps.sort_by(|a, b| b.memory.cmp(&a.memory));
+        Ok(apps)
+    }
+
+    // First ask nicely (taskkill without /f sends a "close" message, so apps can save),
+    // wait up to 3 s, then force it for whatever is still running.
+    fn close_app(&mut self, name: &str) -> Result<(), String> {
+        let _ = run("taskkill", &["/im", name, "/t"]); // fails for tray-only apps: fine
+        let still_running = |s: &Self| s.running_apps().map(|a| a.iter().any(|x| x.name.eq_ignore_ascii_case(name))).unwrap_or(false);
+        for _ in 0..30 {
+            if !still_running(self) {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        run("taskkill", &["/f", "/im", name, "/t"]).map(drop)
+    }
+
+    // We run as admin, and a program started directly by us would run as admin too
+    // (OneDrive or Discord as admin cause problems). Asking explorer.exe to open the exe
+    // starts it like a double-click: as the normal, non-admin user.
+    fn launch_app(&mut self, path: &str) -> Result<(), String> {
+        Command::new("explorer.exe")
+            .arg(path)
+            .spawn()
+            .map(drop)
+            .map_err(|e| format!("Can't start {}: {}", path, e))
+    }
+
+    // Get-Service's Status is "Running" in every Windows language (sc query's text isn't)
+    fn service_running(&self, name: &str) -> Result<bool, String> {
+        Ok(powershell(&format!("(Get-Service -Name '{}').Status", name))? == "Running")
     }
 }
 

@@ -3,6 +3,7 @@ mod cleanup;
 mod explorer;
 mod live;
 mod registry;
+mod session;
 mod stats;
 mod system;
 mod tweaks;
@@ -28,6 +29,10 @@ struct AppState {
     backups: Backups,
     backup_path: PathBuf, // where backups.json lives
     build: Option<u32>,   // Windows build number; None = unknown -> show every tweak
+    session: Option<session::Session>, // Some while a game session is running
+    session_path: PathBuf,             // session.json (only exists during a session)
+    settings: session::Settings,       // what a session does
+    settings_path: PathBuf,            // session-settings.json
 }
 
 // What a tweak's backup holds: (slot, old value) pairs. A "slot" names one thing that was
@@ -668,6 +673,90 @@ fn clear_standby(state: tauri::State<Mutex<AppState>>) -> Result<Memory, String>
     s.system.memory()
 }
 
+// ───────────────────────────── game session ─────────────────────────────
+
+#[derive(serde::Serialize)]
+struct ActiveSession {
+    started: u64, // Unix seconds; the page counts the timer up from here
+    steps: Vec<session::Step>,
+}
+
+#[derive(serde::Serialize)]
+struct SessionView {
+    settings: session::Settings,
+    active: Option<ActiveSession>,
+}
+
+fn session_view(s: &AppState) -> SessionView {
+    SessionView {
+        settings: s.settings.clone(),
+        active: s.session.as_ref().map(|x| ActiveSession { started: x.started, steps: x.steps.clone() }),
+    }
+}
+
+#[tauri::command(async)]
+fn session_status(state: tauri::State<Mutex<AppState>>) -> SessionView {
+    session_view(&state.lock().unwrap())
+}
+
+#[tauri::command(async)]
+fn save_session_settings(settings: session::Settings, state: tauri::State<Mutex<AppState>>) -> Result<(), String> {
+    let mut s = state.lock().unwrap();
+    backups::save_json(&s.settings_path, &settings)?;
+    s.settings = settings;
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn list_running_apps(state: tauri::State<Mutex<AppState>>) -> Result<Vec<session::RunningApp>, String> {
+    state.lock().unwrap().system.running_apps()
+}
+
+fn start_session_in(s: &mut AppState) -> Result<(), String> {
+    if s.session.is_some() {
+        return Err("A session is already running".into());
+    }
+    // Ultimate Performance tweak already on = nothing to switch during the session
+    let ultimate = find_tweak("ultimate_performance_plan")?;
+    let already_ultimate = s.backups.contains_key(ultimate.id) && values_set(s, ultimate);
+    let settings = s.settings.clone();
+    let path = s.session_path.clone();
+    let AppState { registry, system, .. } = s;
+    let started = session::start(registry.as_mut(), system.as_mut(), &settings, already_ultimate, &mut |sess| {
+        if let Err(e) = backups::save_json(&path, sess) {
+            println!("[session] couldn't save {}: {}", path.display(), e);
+        }
+    });
+    s.session = Some(started);
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct SessionEnd {
+    duration: u64, // seconds
+    steps: Vec<session::Step>,
+}
+
+fn end_session_in(s: &mut AppState) -> Result<SessionEnd, String> {
+    let sess = s.session.clone().ok_or("No session is running")?;
+    let steps = session::end(s.registry.as_mut(), s.system.as_mut(), &sess);
+    let _ = std::fs::remove_file(&s.session_path);
+    s.session = None;
+    Ok(SessionEnd { duration: session::duration(&sess), steps })
+}
+
+#[tauri::command(async)]
+fn start_session(state: tauri::State<Mutex<AppState>>) -> Result<SessionView, String> {
+    let mut s = state.lock().unwrap();
+    start_session_in(&mut s)?;
+    Ok(session_view(&s))
+}
+
+#[tauri::command(async)]
+fn end_session(state: tauri::State<Mutex<AppState>>) -> Result<SessionEnd, String> {
+    end_session_in(&mut state.lock().unwrap())
+}
+
 // ───────────────────────────── startup ─────────────────────────────
 
 // Windows build number, e.g. 19045 (Windows 10 22H2) or 22631 (Windows 11 23H2).
@@ -752,12 +841,21 @@ pub fn run() {
             let build = windows_build();
             println!("[windows] build {:?}", build);
             let (registry, system) = make_backends();
+            // A session.json left over = the PC crashed or restarted during a session:
+            // load it, so the Session page offers to end it and restore everything.
+            let data = backup_path.parent().map(PathBuf::from).unwrap_or_default();
+            let session_path = data.join("session.json");
+            let settings_path = data.join("session-settings.json");
             let state = AppState {
                 registry,
                 system,
                 backups: backups::load(&backup_path),
                 backup_path,
                 build,
+                session: backups::load_json(&session_path),
+                session_path,
+                settings: backups::load_json(&settings_path).unwrap_or_default(),
+                settings_path,
             };
             app.manage(Mutex::new(state));
             Ok(())
@@ -775,6 +873,11 @@ pub fn run() {
             run_cleanup,
             memory_info,
             clear_standby,
+            session_status,
+            save_session_settings,
+            list_running_apps,
+            start_session,
+            end_session,
             stats::live_stats,
             stats::system_info
         ])
@@ -789,14 +892,21 @@ mod tests {
 
     // A fresh state with the fakes and its own backups.json in the temp folder
     fn state(test: &str, build: Option<u32>) -> AppState {
-        let backup_path = std::env::temp_dir().join(format!("easy-tweaks-{}-{}.json", test, std::process::id()));
-        let _ = std::fs::remove_file(&backup_path);
+        let file = |kind: &str| std::env::temp_dir().join(format!("easy-tweaks-{}-{}-{}.json", test, kind, std::process::id()));
+        let (backup_path, session_path, settings_path) = (file("backups"), file("session"), file("settings"));
+        for p in [&backup_path, &session_path, &settings_path] {
+            let _ = std::fs::remove_file(p);
+        }
         AppState {
             registry: Box::new(fake_registry()),
             system: Box::new(fake_system()),
             backups: Backups::new(),
             backup_path,
             build,
+            session: None,
+            session_path,
+            settings: session::Settings::default(),
+            settings_path,
         }
     }
 
@@ -958,6 +1068,62 @@ mod tests {
         assert!(after.iter().all(|c| c.bytes == 0), "nothing left: {:?}", after.iter().map(|c| (c.id, c.bytes)).collect::<Vec<_>>());
         assert!(root.join("UserTemp/running_installer.tmp").exists(), "the fresh temp file must stay");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    // A whole game session against the fakes. Halfway through, the app "crashes": a new
+    // state loads session.json from disk, and ending the session from there must still
+    // put everything back.
+    #[test]
+    fn session_ends_cleanly_even_after_a_crash() {
+        let mut s = state("session", None);
+        let toast = |s: &AppState| {
+            s.registry.read(Hive::Cu, r"Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled").unwrap()
+        };
+        let names = |s: &AppState| {
+            let mut n: Vec<String> = s.system.running_apps().unwrap().into_iter().map(|a| a.name).collect();
+            n.sort();
+            n
+        };
+        let apps_before = names(&s);
+
+        start_session_in(&mut s).unwrap();
+        let sess = s.session.clone().unwrap();
+        assert!(sess.steps.iter().all(|st| st.ok), "{:?}", sess.steps);
+        let created = s.system.active_plan().unwrap();
+        assert_ne!(created, BALANCED);
+        assert!(!names(&s).iter().any(|n| n == "ms-teams.exe" || n == "OneDrive.exe"));
+        assert!(names(&s).iter().any(|n| n == "Discord.exe"), "apps that weren't chosen stay open");
+        assert!(!s.system.service_running("WSearch").unwrap());
+        assert_eq!(toast(&s), Some(RegValue::Dword(0)));
+        assert!(start_session_in(&mut s).is_err(), "only one session at a time");
+
+        // "Crash": forget the session in memory, load it back from session.json
+        s.session = backups::load_json(&s.session_path);
+        assert!(s.session.is_some(), "session.json must exist during a session");
+
+        let end = end_session_in(&mut s).unwrap();
+        assert!(end.steps.iter().all(|st| st.ok), "{:?}", end.steps);
+        assert_eq!(s.system.active_plan().unwrap(), BALANCED);
+        assert!(!s.system.plan_exists(&created).unwrap(), "the session's plan is deleted");
+        assert_eq!(names(&s), apps_before, "closed apps are reopened");
+        assert!(s.system.service_running("WSearch").unwrap() && s.system.service_running("SysMain").unwrap());
+        assert_eq!(toast(&s), None, "ToastEnabled didn't exist before, so it's removed again");
+        assert!(!s.session_path.exists());
+    }
+
+    // With the Ultimate Performance tweak already on, a session leaves the plan alone
+    #[test]
+    fn session_keeps_an_existing_ultimate_plan() {
+        let mut s = state("session-ultimate", None);
+        let t = find_tweak("ultimate_performance_plan").unwrap();
+        apply(&mut s, t).unwrap();
+        let plan = s.system.active_plan().unwrap();
+        start_session_in(&mut s).unwrap();
+        assert_eq!(s.system.active_plan().unwrap(), plan);
+        assert!(s.session.as_ref().unwrap().created_plan.is_none());
+        end_session_in(&mut s).unwrap();
+        assert_eq!(s.system.active_plan().unwrap(), plan, "still the tweak's plan after the session");
+        let _ = std::fs::remove_file(&s.backup_path);
     }
 
     // The browser preview (src/mock.ts) reads the tweak table from src/mock-tweaks.json.

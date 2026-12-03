@@ -141,3 +141,12 @@ export const BroomIcon = () => (
     <path d="M9 14.5v6M12 14.5v6M15 14.5v6" />
   </Icon>
 );
+
+export const GamepadIcon = () => (
+  <Icon>
+    <path d="M7 7.5h10a5 5 0 0 1 4.8 6.3l-.9 3.2a2.5 2.5 0 0 1-4.2 1.1L14.5 16h-5l-2.2 2.1a2.5 2.5 0 0 1-4.2-1.1l-.9-3.2A5 5 0 0 1 7 7.5z" />
+    <path d="M8 10.5v3M6.5 12h3" />
+    <circle cx="15.5" cy="11" r=".8" />
+    <circle cx="17.5" cy="13" r=".8" />
+  </Icon>
+);

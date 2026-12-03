@@ -1,22 +1,24 @@
-import { useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useState, type CSSProperties, type PointerEvent } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import "@fontsource/chakra-petch/500.css";
 import "@fontsource/chakra-petch/600.css";
 import "@fontsource/chakra-petch/700.css";
 import "./App.css";
-import { inTauri } from "./api";
-import type { Page } from "./types";
+import { call, inTauri } from "./api";
+import type { Page, SessionView } from "./types";
 import { Dashboard } from "./components/Dashboard";
 import { TweakList } from "./components/TweakList";
 import { PageHeader } from "./components/PageHeader";
-import { BroomIcon, BulbIcon, CogIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
+import { BroomIcon, BulbIcon, CogIcon, GamepadIcon, EyeIcon, GaugeIcon, MouseIcon, RocketIcon, ShieldIcon, WindowsIcon } from "./components/Icons";
 import { Tips } from "./components/Tips";
 import { Cleanup } from "./components/Cleanup";
+import { Session } from "./components/Session";
 
 // `hue` tints the animated background per page (an HSL hue, 0–360).
 // The accent color of the controls stays crimson everywhere, so the app keeps one identity.
 const pages: { id: Page; label: string; Icon: React.ComponentType<{ size?: number }>; hue: number }[] = [
   { id: "dashboard", label: "Dashboard", Icon: GaugeIcon, hue: 350 },
+  { id: "session", label: "Session", Icon: GamepadIcon, hue: 140 },
   { id: "performance", label: "Performance", Icon: RocketIcon, hue: 8 },
   { id: "cleanup", label: "Cleanup", Icon: BroomIcon, hue: 160 },
   { id: "input", label: "Input", Icon: MouseIcon, hue: 330 },
@@ -53,6 +55,12 @@ function Background() {
 function App() {
   const [page, setPage] = useState<Page>("dashboard");
   const current = pages.find((p) => p.id === page)!;
+  // Start time of a running game session (null = none). Asked once at startup, so a
+  // session left over from a crash shows its dot in the sidebar right away.
+  const [session, setSession] = useState<number | null>(null);
+  useEffect(() => {
+    call<SessionView>("session_status").then((v) => setSession(v.active?.started ?? null), () => {});
+  }, []);
 
   return (
     // reducedMotion="user": if Windows' "Animation effects" is off, motion skips the
@@ -69,7 +77,7 @@ function App() {
           {pages.map((p) => (
             <button
               key={p.id}
-              className={page === p.id ? "rail-item active" : "rail-item"}
+              className={`rail-item ${page === p.id ? "active" : ""} ${p.id === "session" && session ? "live" : ""}`}
               onClick={() => setPage(p.id)}
               aria-current={page === p.id ? "page" : undefined}
             >
@@ -79,6 +87,7 @@ function App() {
                 <motion.span className="rail-glow" layoutId="rail-glow" transition={{ type: "spring", stiffness: 420, damping: 32 }} />
               )}
               <span className="rail-icon"><p.Icon /></span>
+              {p.id === "session" && session && <span className="live-dot" aria-label="Session running" />}
               <span className="rail-label">{p.label}</span>
             </button>
           ))}
@@ -102,6 +111,11 @@ function App() {
                 <>
                   <PageHeader kicker="System online" title="Dashboard" />
                   <Dashboard />
+                </>
+              ) : page === "session" ? (
+                <>
+                  <PageHeader kicker={session ? "Session running" : "One click before you play"} title="Session" />
+                  <Session onActive={setSession} />
                 </>
               ) : page === "cleanup" ? (
                 <>

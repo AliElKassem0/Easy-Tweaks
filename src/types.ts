@@ -1,7 +1,7 @@
 // Shapes shared between the components. They match the structs Rust sends back.
 
-export type Page = "dashboard" | "performance" | "cleanup" | "input" | "visual" | "windows" | "debloat" | "services" | "tips";
-export type TweakPage = Exclude<Page, "dashboard" | "cleanup" | "tips">;
+export type Page = "dashboard" | "session" | "performance" | "cleanup" | "input" | "visual" | "windows" | "debloat" | "services" | "tips";
+export type TweakPage = Exclude<Page, "dashboard" | "session" | "cleanup" | "tips">;
 
 // Same shape as TweakInfo in lib.rs
 export type TweakInfo = {
@@ -37,3 +37,18 @@ export type CleanupInfo = {
 export type CleanupResult = { id: string; freed: number; files: number; skipped: number; error: string | null };
 // RAM lists in bytes (Memory in system.rs). cached = standby list.
 export type Memory = { total: number; in_use: number; modified: number; cached: number; free: number };
+
+// Game Session (session.rs / lib.rs)
+export type SessionSettings = {
+  power: boolean;
+  clear_memory: boolean;
+  close_apps: boolean;
+  apps: string[]; // exe names
+  reopen_apps: boolean;
+  notifications: boolean;
+  services: boolean;
+};
+export type SessionStep = { label: string; ok: boolean; detail: string };
+export type SessionView = { settings: SessionSettings; active: { started: number; steps: SessionStep[] } | null };
+export type SessionEnd = { duration: number; steps: SessionStep[] };
+export type RunningApp = { name: string; path: string; memory: number };

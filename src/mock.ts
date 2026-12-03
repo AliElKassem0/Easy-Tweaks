@@ -6,7 +6,7 @@
 // Windows 10-only tweaks are hidden, like `visible()` does in Rust.
 // Nothing here touches a registry.
 import data from "./mock-tweaks.json";
-import type { AppInfo, CleanupInfo, CleanupResult, Memory, TweakInfo } from "./types";
+import type { AppInfo, CleanupInfo, CleanupResult, Memory, RunningApp, SessionSettings, SessionStep, TweakInfo } from "./types";
 
 type MockTweak = (typeof data.tweaks)[number];
 
@@ -38,6 +38,17 @@ const cleanupInfo = (c: (typeof data.cleanups)[number]): CleanupInfo => ({
   files: junk[c.id] ? Math.ceil(junk[c.id] / 7) : 0,
   error: null,
 });
+
+// Game Session
+let sessionSettings: SessionSettings = {
+  power: true, clear_memory: true, close_apps: true, reopen_apps: true, notifications: true, services: true,
+  apps: ["OneDrive.exe", "ms-teams.exe", "Teams.exe", "Dropbox.exe", "GoogleDriveFS.exe", "Creative Cloud.exe", "PhoneExperienceHost.exe", "Widgets.exe"],
+};
+let running: RunningApp[] = [
+  ["chrome.exe", 1350], ["ms-teams.exe", 640], ["Discord.exe", 410], ["Spotify.exe", 320],
+  ["steam.exe", 260], ["Creative Cloud.exe", 230], ["OneDrive.exe", 180], ["PhoneExperienceHost.exe", 95],
+].map(([name, mb]) => ({ name: name as string, path: `C:\\Program Files\\${name}`, memory: (mb as number) * 1024 ** 2 }));
+let session: { started: number; steps: SessionStep[]; closed: RunningApp[] } | null = null;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let cpu = 18;
@@ -101,6 +112,45 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       memory.free += memory.cached - kept;
       memory.cached = kept;
       return { ...memory } as T;
+    }
+    case "session_status":
+      return { settings: sessionSettings, active: session && { started: session.started, steps: session.steps } } as T;
+    case "save_session_settings":
+      sessionSettings = args.settings as SessionSettings;
+      return undefined as T;
+    case "list_running_apps":
+      return [...running] as T;
+    case "start_session": {
+      await sleep(1600);
+      const s = sessionSettings;
+      const closed = s.close_apps ? running.filter((r) => s.apps.some((a) => a.toLowerCase() === r.name.toLowerCase())) : [];
+      running = running.filter((r) => !closed.includes(r));
+      const steps: SessionStep[] = [];
+      if (s.power) steps.push({ label: "Ultimate Performance power plan", ok: true, detail: "Power saving off for CPU and disks" });
+      if (s.clear_memory) steps.push({ label: "Freed 15.2 GB of cached memory", ok: true, detail: "Standby list cleared" });
+      if (s.close_apps)
+        steps.push(closed.length
+          ? { label: `Closed ${closed.length} apps (${(closed.reduce((t, a) => t + a.memory, 0) / 1024 ** 3).toFixed(1)} GB)`, ok: true, detail: closed.map((c) => c.name.replace(".exe", "")).join(", ") }
+          : { label: "No apps to close", ok: true, detail: "None of the chosen apps were running" });
+      if (s.notifications) steps.push({ label: "Notifications paused", ok: true, detail: "Back on when the session ends" });
+      if (s.services) steps.push({ label: "Paused Windows Search and SysMain", ok: true, detail: "No indexing or preloading while you play" });
+      session = { started: Date.now() / 1000, steps, closed };
+      return { settings: s, active: { started: session.started, steps } } as T;
+    }
+    case "end_session": {
+      if (!session) throw "No session is running";
+      await sleep(1200);
+      const s = session;
+      const steps: SessionStep[] = [];
+      if (sessionSettings.services) steps.push({ label: "SysMain running again", ok: true, detail: "" }, { label: "Windows Search running again", ok: true, detail: "" });
+      if (sessionSettings.notifications) steps.push({ label: "Notifications back on", ok: true, detail: "" });
+      if (sessionSettings.reopen_apps && s.closed.length) {
+        running = [...running, ...s.closed];
+        steps.push({ label: `Reopened ${s.closed.map((c) => c.name.replace(".exe", "")).join(", ")}`, ok: true, detail: "" });
+      }
+      if (sessionSettings.power) steps.push({ label: "Previous power plan back", ok: true, detail: "" });
+      session = null;
+      return { duration: Math.round(Date.now() / 1000 - s.started), steps } as T;
     }
     case "open_startup_apps":
       console.log("[mock] would open Task Manager > Startup apps");
