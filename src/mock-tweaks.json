@@ -95,6 +95,116 @@
       "selected": false
     }
   ],
+  "gaming_apps": [
+    [
+      "Discord.exe",
+      "Voice chat"
+    ],
+    [
+      "DiscordPTB.exe",
+      "Voice chat"
+    ],
+    [
+      "DiscordCanary.exe",
+      "Voice chat"
+    ],
+    [
+      "TeamSpeak.exe",
+      "Voice chat"
+    ],
+    [
+      "ts3client_win64.exe",
+      "Voice chat"
+    ],
+    [
+      "mumble.exe",
+      "Voice chat"
+    ],
+    [
+      "steam.exe",
+      "Game launcher"
+    ],
+    [
+      "steamwebhelper.exe",
+      "Game launcher"
+    ],
+    [
+      "EpicGamesLauncher.exe",
+      "Game launcher"
+    ],
+    [
+      "Battle.net.exe",
+      "Game launcher"
+    ],
+    [
+      "EADesktop.exe",
+      "Game launcher"
+    ],
+    [
+      "upc.exe",
+      "Game launcher"
+    ],
+    [
+      "UbisoftConnect.exe",
+      "Game launcher"
+    ],
+    [
+      "GalaxyClient.exe",
+      "Game launcher"
+    ],
+    [
+      "RiotClientServices.exe",
+      "Game launcher"
+    ],
+    [
+      "XboxPcApp.exe",
+      "Game launcher"
+    ],
+    [
+      "vgtray.exe",
+      "Anti-cheat"
+    ],
+    [
+      "FACEIT.exe",
+      "Anti-cheat"
+    ],
+    [
+      "EasyAntiCheat.exe",
+      "Anti-cheat"
+    ],
+    [
+      "BEService.exe",
+      "Anti-cheat"
+    ],
+    [
+      "obs64.exe",
+      "Recording"
+    ],
+    [
+      "Medal.exe",
+      "Recording"
+    ],
+    [
+      "NVIDIA Share.exe",
+      "Recording"
+    ],
+    [
+      "NVIDIA app.exe",
+      "Recording"
+    ],
+    [
+      "NVIDIA Overlay.exe",
+      "Recording"
+    ],
+    [
+      "RadeonSoftware.exe",
+      "Recording"
+    ],
+    [
+      "Overwolf.exe",
+      "Overlay"
+    ]
+  ],
   "tweaks": [
     {
       "admin": true,

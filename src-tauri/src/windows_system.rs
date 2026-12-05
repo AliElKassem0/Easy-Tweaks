@@ -6,6 +6,7 @@
 // "Ready"...). So we never match words, only things that look the same everywhere:
 // GUIDs, hex numbers like 0x00000001, "= 0", and PowerShell values (True/False, numbers).
 use crate::checkup::{steam_libraries, Display, Drive, Gpu, MemoryModule};
+use crate::games::{parse_acf, KnownGame};
 use crate::cleanup::{Base, Tally};
 use crate::registry::{Hive, RegValue, Registry};
 use crate::session::RunningApp;
@@ -466,7 +467,7 @@ impl System for WindowsSystem {
             let name = p.name().to_string_lossy().to_string();
             match apps.iter_mut().find(|a| a.name.eq_ignore_ascii_case(&name)) {
                 Some(a) => a.memory += p.memory(),
-                None => apps.push(RunningApp { name, path, memory: p.memory() }),
+                None => apps.push(RunningApp::new(name, path, p.memory())),
             }
         }
         apps.sort_by(|a, b| b.memory.cmp(&a.memory));
@@ -637,6 +638,49 @@ impl System for WindowsSystem {
             }
         }
         Ok(libs)
+    }
+
+    // Steam: every library from libraryfolders.vdf, then each steamapps\appmanifest_*.acf
+    // (name + installdir -> steamapps\common\<installdir>). Epic: each manifest .item file
+    // (DisplayName + InstallLocation). Only files are read.
+    fn installed_games(&self) -> Result<Vec<KnownGame>, String> {
+        let mut games = Vec::new();
+        if let Ok(Some(RegValue::Sz(steam))) = WindowsRegistry.read(Hive::Cu, r"Software\Valve\Steam", "SteamPath") {
+            let steam = PathBuf::from(steam.replace('/', "\\"));
+            let mut libraries = vec![steam.to_string_lossy().to_string()];
+            if let Ok(text) = std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")) {
+                libraries.extend(steam_libraries(&text));
+            }
+            libraries.sort();
+            libraries.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            for lib in libraries {
+                let apps = PathBuf::from(&lib).join("steamapps");
+                for entry in std::fs::read_dir(&apps).into_iter().flatten().flatten() {
+                    let file = entry.file_name().to_string_lossy().to_lowercase();
+                    if !(file.starts_with("appmanifest_") && file.ends_with(".acf")) {
+                        continue;
+                    }
+                    let parsed = std::fs::read_to_string(entry.path()).ok().and_then(|t| parse_acf(&t));
+                    if let Some((name, dir)) = parsed {
+                        // Steamworks Common Redistributables is a "game" in Steam's eyes only
+                        if !name.starts_with("Steamworks") {
+                            games.push(KnownGame { name, dir: apps.join("common").join(dir).to_string_lossy().to_string(), source: "Steam" });
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(data) = env_path("ProgramData") {
+            for entry in std::fs::read_dir(data.join(r"Epic\EpicGamesLauncher\Data\Manifests")).into_iter().flatten().flatten() {
+                let json = std::fs::read_to_string(entry.path()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+                if let Some(j) = json {
+                    if let (Some(name), Some(dir)) = (j["DisplayName"].as_str(), j["InstallLocation"].as_str()) {
+                        games.push(KnownGame { name: name.into(), dir: dir.into(), source: "Epic" });
+                    }
+                }
+            }
+        }
+        Ok(games)
     }
 
     fn gpus(&self) -> Result<Vec<Gpu>, String> {

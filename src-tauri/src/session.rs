@@ -19,6 +19,11 @@ pub struct Settings {
     pub reopen_apps: bool,   // start them again when the session ends
     pub notifications: bool, // pause notifications
     pub services: bool,      // pause Windows Search and SysMain
+    // Game detection (games.rs + the watcher in lib.rs)
+    pub detect_games: bool,  // notice when a game starts and ends (playtime + summary)
+    pub auto_session: bool,  // start a session when a game starts, end it when it closes
+    pub show_summary: bool,  // open the summary window after a game
+    pub custom_games: Vec<crate::games::CustomGame>, // games added by hand
 }
 
 // Apps that usually only run in the background. Pre-checked the first time; the page
@@ -44,6 +49,12 @@ impl Default for Settings {
             reopen_apps: true,
             notifications: true,
             services: true,
+            detect_games: true,
+            // Off until you turn it on: a session changes the power plan and closes apps,
+            // which nobody should be surprised by when starting a game
+            auto_session: false,
+            show_summary: true,
+            custom_games: Vec::new(),
         }
     }
 }
@@ -84,6 +95,8 @@ pub struct Session {
     pub notifications_old: Option<RegValue>, // None = ToastEnabled didn't exist
     pub stopped_services: Vec<String>,
     pub steps: Vec<Step>,
+    pub freed_memory: u64,          // memory the closed apps used when they were closed
+    pub auto_game: Option<String>,  // started by game detection for this game (it ends it too)
 }
 
 // A running app as the Session page lists it (all processes with that exe name added up)
@@ -92,6 +105,53 @@ pub struct RunningApp {
     pub name: String,
     pub path: String,
     pub memory: u64,
+    // Set for apps people need while gaming ("Voice chat", "Anti-cheat", ...): the page shows
+    // them as "Keeps running" with a shield and asks before you add one to the close list
+    pub gaming: Option<&'static str>,
+}
+
+impl RunningApp {
+    pub fn new(name: String, path: String, memory: u64) -> Self {
+        let gaming = gaming_kind(&name);
+        RunningApp { name, path, memory, gaming }
+    }
+}
+
+// Apps a session should never close on its own: voice chat, game launchers, anti-cheat
+// (closing Vanguard or FACEIT can kick you out of a match), recording and overlays.
+// None of them is in SUGGESTED_APPS; you can still pick one deliberately.
+pub const GAMING_APPS: &[(&str, &str)] = &[
+    ("Discord.exe", "Voice chat"),
+    ("DiscordPTB.exe", "Voice chat"),
+    ("DiscordCanary.exe", "Voice chat"),
+    ("TeamSpeak.exe", "Voice chat"),
+    ("ts3client_win64.exe", "Voice chat"),
+    ("mumble.exe", "Voice chat"),
+    ("steam.exe", "Game launcher"),
+    ("steamwebhelper.exe", "Game launcher"),
+    ("EpicGamesLauncher.exe", "Game launcher"),
+    ("Battle.net.exe", "Game launcher"),
+    ("EADesktop.exe", "Game launcher"),
+    ("upc.exe", "Game launcher"),
+    ("UbisoftConnect.exe", "Game launcher"),
+    ("GalaxyClient.exe", "Game launcher"),
+    ("RiotClientServices.exe", "Game launcher"),
+    ("XboxPcApp.exe", "Game launcher"),
+    ("vgtray.exe", "Anti-cheat"),
+    ("FACEIT.exe", "Anti-cheat"),
+    ("EasyAntiCheat.exe", "Anti-cheat"),
+    ("BEService.exe", "Anti-cheat"),
+    ("obs64.exe", "Recording"),
+    ("Medal.exe", "Recording"),
+    ("NVIDIA Share.exe", "Recording"),
+    ("NVIDIA app.exe", "Recording"),
+    ("NVIDIA Overlay.exe", "Recording"),
+    ("RadeonSoftware.exe", "Recording"),
+    ("Overwolf.exe", "Overlay"),
+];
+
+pub fn gaming_kind(exe: &str) -> Option<&'static str> {
+    GAMING_APPS.iter().find(|(n, _)| n.eq_ignore_ascii_case(exe)).map(|(_, kind)| *kind)
 }
 
 fn now() -> u64 {
@@ -161,6 +221,7 @@ pub fn start(
             match sys.close_app(&app.name) {
                 Ok(()) => {
                     freed += app.memory;
+                    s.freed_memory = freed;
                     s.closed.push(ClosedApp { name: app.name.clone(), path: app.path.clone() });
                     save(&s);
                 }
@@ -287,4 +348,17 @@ pub fn end(reg: &mut dyn Registry, sys: &mut dyn System, s: &Session) -> Vec<Ste
 // How long the session lasted, in seconds (for the summary at the end)
 pub fn duration(s: &Session) -> u64 {
     now().saturating_sub(s.started)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gaming_apps_are_recognized_and_never_suggested() {
+        assert_eq!(gaming_kind("discord.exe"), Some("Voice chat")); // any upper/lower case
+        assert_eq!(gaming_kind("vgtray.exe"), Some("Anti-cheat"));
+        assert_eq!(gaming_kind("OneDrive.exe"), None);
+        assert!(SUGGESTED_APPS.iter().all(|a| gaming_kind(a).is_none()), "a gaming app is pre-selected");
+    }
 }

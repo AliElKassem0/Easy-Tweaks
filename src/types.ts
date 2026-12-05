@@ -47,11 +47,20 @@ export type SessionSettings = {
   reopen_apps: boolean;
   notifications: boolean;
   services: boolean;
+  detect_games: boolean; // notice when a game starts and ends
+  auto_session: boolean; // start/end a session with the game
+  show_summary: boolean; // summary window after a game
+  custom_games: CustomGame[];
 };
 export type SessionStep = { label: string; ok: boolean; detail: string };
 export type SessionView = { settings: SessionSettings; active: { started: number; steps: SessionStep[] } | null };
 export type SessionEnd = { duration: number; steps: SessionStep[] };
-export type RunningApp = { name: string; path: string; memory: number };
+export type RunningApp = {
+  name: string;
+  path: string;
+  memory: number;
+  gaming: string | null; // "Voice chat", "Anti-cheat", ... (GAMING_APPS in session.rs)
+};
 
 // Windows restore points (RestorePoint in system.rs), newest first
 export type RestorePoint = { id: number; created: number; description: string };
@@ -69,4 +78,22 @@ export type Finding = {
   summary: string;
   fix: Fix | null;
   fix_label: string | null;
+};
+
+// Game detection (games.rs)
+export type CustomGame = { name: string; exe: string };
+export type KnownGame = { name: string; dir: string; source: string };
+export type GameStatus = { playing: string | null; started: number; games: number };
+export type GameSummary = {
+  game: string;
+  started: number;
+  duration: number; // seconds
+  session: boolean;
+  apps_closed: string[];
+  ram_freed: number;
+  services_paused: string[];
+  restored: SessionStep[];
+  peak_ram: number;
+  ram_total: number;
+  avg_cpu: number;
 };

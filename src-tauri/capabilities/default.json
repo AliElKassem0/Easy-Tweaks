@@ -3,12 +3,17 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "windows": [
-    "main"
+    "main",
+    "summary"
   ],
   "permissions": [
     "core:default",
     "opener:default",
     "updater:default",
-    "process:default"
+    "process:default",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-show",
+    "core:window:allow-unminimize"
   ]
 }

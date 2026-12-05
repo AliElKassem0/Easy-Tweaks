@@ -6,7 +6,7 @@
 // Windows 10-only tweaks are hidden, like `visible()` does in Rust.
 // Nothing here touches a registry.
 import data from "./mock-tweaks.json";
-import type { AppInfo, CleanupInfo, Finding, CleanupResult, Memory, RestorePoint, RunningApp, SessionSettings, SessionStep, TweakInfo } from "./types";
+import type { AppInfo, CleanupInfo, Finding, GameStatus, GameSummary, CleanupResult, Memory, RestorePoint, RunningApp, SessionSettings, SessionStep, TweakInfo } from "./types";
 
 type MockTweak = (typeof data.tweaks)[number];
 
@@ -39,15 +39,21 @@ const cleanupInfo = (c: (typeof data.cleanups)[number]): CleanupInfo => ({
   error: null,
 });
 
-// Game Session
+// Game Session. gaming_apps comes from GAMING_APPS in session.rs (via mock-tweaks.json).
+function gamingKind(exe: string): string | null {
+  const hit = (data.gaming_apps as [string, string][]).find(([n]) => n.toLowerCase() === exe.toLowerCase());
+  return hit ? hit[1] : null;
+}
 let sessionSettings: SessionSettings = {
   power: true, clear_memory: true, close_apps: true, reopen_apps: true, notifications: true, services: true,
+  detect_games: true, auto_session: false, show_summary: true, custom_games: [],
   apps: ["OneDrive.exe", "ms-teams.exe", "Teams.exe", "Dropbox.exe", "GoogleDriveFS.exe", "Creative Cloud.exe", "PhoneExperienceHost.exe", "Widgets.exe"],
 };
 let running: RunningApp[] = [
   ["chrome.exe", 1350], ["ms-teams.exe", 640], ["Discord.exe", 410], ["Spotify.exe", 320],
-  ["steam.exe", 260], ["Creative Cloud.exe", 230], ["OneDrive.exe", 180], ["PhoneExperienceHost.exe", 95],
-].map(([name, mb]) => ({ name: name as string, path: `C:\\Program Files\\${name}`, memory: (mb as number) * 1024 ** 2 }));
+  ["steam.exe", 260], ["Creative Cloud.exe", 230], ["OneDrive.exe", 180], ["obs64.exe", 150],
+  ["PhoneExperienceHost.exe", 95], ["vgtray.exe", 20],
+].map(([name, mb]) => ({ name: name as string, path: `C:\\Program Files\\${name}`, memory: (mb as number) * 1024 ** 2, gaming: gamingKind(name as string) }));
 let session: { started: number; steps: SessionStep[]; closed: RunningApp[] } | null = null;
 
 // Restore points: one from a Windows update 3 days ago. Like Windows, one per 24 hours.
@@ -77,6 +83,18 @@ function findings(): Finding[] {
   const order = { bad: 0, warn: 1, info: 2, ok: 3 };
   return list.sort((a, b) => order[a.status] - order[b.status]);
 }
+
+// Game detection: fake_game(true) "starts" Counter-Strike 2, fake_game(false) ends it and
+// opens the summary in a new browser window (/#summary)
+const library = [
+  { name: "Counter-Strike 2", dir: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Counter-Strike Global Offensive", source: "Steam" },
+  { name: "Elden Ring", dir: "D:\\SteamLibrary\\steamapps\\common\\ELDEN RING", source: "Steam" },
+  { name: "Cyberpunk 2077", dir: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077", source: "Steam" },
+  { name: "Fortnite", dir: "E:\\Epic Games\\Fortnite", source: "Epic" },
+];
+let playing: { name: string; started: number } | null = null;
+let lastSummary: GameSummary | null = JSON.parse(localStorage.getItem("mock-summary") ?? "null");
+const gameStatus = (): GameStatus => ({ playing: playing?.name ?? null, started: playing?.started ?? 0, games: library.length + sessionSettings.custom_games.length });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let cpu = 18;
@@ -204,6 +222,39 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       const names = data.tweaks.filter((t) => applied.has(t.id)).map((t) => t.name);
       applied.clear();
       return { reverted: names, failed: [] } as T;
+    }
+    case "game_status":
+      return gameStatus() as T;
+    case "installed_games":
+      return library as T;
+    case "last_game_summary":
+      return (JSON.parse(localStorage.getItem("mock-summary") ?? "null") ?? lastSummary) as T;
+    case "open_game_summary":
+      window.open("/#summary", "_blank", "width=460,height=540");
+      return undefined as T;
+    case "fake_game": {
+      if (args.running) {
+        playing = { name: "Counter-Strike 2", started: Date.now() / 1000 - 102 * 60 }; // pretend it ran 1 h 42 min
+      } else if (playing) {
+        const auto = sessionSettings.auto_session;
+        lastSummary = {
+          game: playing.name,
+          started: playing.started,
+          duration: Math.round(Date.now() / 1000 - playing.started),
+          session: auto,
+          apps_closed: auto ? ["ms-teams", "Creative Cloud", "OneDrive", "PhoneExperienceHost"] : [],
+          ram_freed: auto ? 1.1 * 1024 ** 3 : 0,
+          services_paused: auto ? ["Windows Search", "SysMain"] : [],
+          restored: auto ? [{ label: "Windows Search running again", ok: true, detail: "" }, { label: "Reopened ms-teams, Creative Cloud, OneDrive", ok: true, detail: "" }, { label: "Previous power plan back", ok: true, detail: "" }] : [],
+          peak_ram: 14.6 * 1024 ** 3,
+          ram_total: 32 * 1024 ** 3,
+          avg_cpu: 41,
+        };
+        localStorage.setItem("mock-summary", JSON.stringify(lastSummary)); // the summary tab reads it
+        playing = null;
+        if (sessionSettings.show_summary) window.open("/#summary", "_blank", "width=460,height=540");
+      }
+      return undefined as T;
     }
     case "open_startup_apps":
       console.log("[mock] would open Task Manager > Startup apps");

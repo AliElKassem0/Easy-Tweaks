@@ -3,6 +3,19 @@
 Each version's section becomes its GitHub release notes and the "What's new" dialog in the app
 (the release workflow copies the part under `## vX.Y.Z`). Newest first.
 
+## v0.3.2
+
+### New
+- **Game detection**: Easy Tweaks notices when a game from your Steam or Epic library starts and closes (it only reads the list of running programs, nothing touches the game). Other games can be added from the Session page
+- **Automatic sessions** (optional): start a Game Session when a game starts and end it when the game closes
+- **Game summary**: after a game, a small window shows how long you played, which apps were closed, how much RAM they used, and your peak RAM and average CPU while playing
+
+### Better
+- **Game Session: you decide which apps close.** The app list is now split into **Will close** and **Keeps running**: click an app to move it to the other side
+- **Gaming apps are protected**: Discord, Steam, Epic, Battle.net, OBS, anti-cheat (Vanguard, FACEIT) and more are marked with a shield, never picked for you, and ask before you add one to the close list
+- Before you press Start, a summary shows exactly what closes and what keeps running
+- The option is now called "Close the apps I pick", because it never closed every background app
+
 ## v0.3.1
 
 ### New

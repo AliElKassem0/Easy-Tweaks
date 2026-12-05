@@ -2,6 +2,7 @@ mod backups;
 mod checkup;
 mod cleanup;
 mod explorer;
+mod games;
 mod live;
 mod registry;
 mod session;
@@ -20,7 +21,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use system::{Memory, RestorePoint, System, WindowsTool, BALANCED, ULTIMATE_TEMPLATE};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tweaks::*;
 
 // Everything the app remembers while running
@@ -34,6 +35,10 @@ struct AppState {
     session_path: PathBuf,             // session.json (only exists during a session)
     settings: session::Settings,       // what a session does
     settings_path: PathBuf,            // session-settings.json
+    tracker: Option<games::Tracker>,   // the game being played right now
+    last_summary: Option<games::GameSummary>,
+    games: Vec<games::KnownGame>,      // installed games, re-read every 5 minutes
+    games_loaded: u64,
 }
 
 // What a tweak's backup holds: (slot, old value) pairs. A "slot" names one thing that was
@@ -788,6 +793,209 @@ fn revert_everything(state: tauri::State<Mutex<AppState>>) -> RevertReport {
     revert_everything_in(&mut state.lock().unwrap())
 }
 
+// ───────────────────────────── game detection ─────────────────────────────
+// A background thread (watch_games) calls game_tick every 5 seconds. game_tick is a plain
+// function of the state, so the tests can play a whole game through it.
+
+const GAME_POLL_SECS: u64 = 5;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+enum GameEvent {
+    Started { name: String, started: u64 },
+    Ended(games::GameSummary),
+}
+
+// One check. `ram_used` / `ram_total` / `cpu` are the PC's numbers right now (the thread
+// measures them), kept for "peak RAM" and "average CPU" in the summary.
+fn game_tick(s: &mut AppState, now: u64, ram_used: u64, ram_total: u64, cpu: f32) -> Option<GameEvent> {
+    if !s.settings.detect_games {
+        s.tracker = None;
+        return None;
+    }
+    if s.games.is_empty() || now.saturating_sub(s.games_loaded) > 300 {
+        s.games = s.system.installed_games().unwrap_or_default();
+        s.games_loaded = now;
+    }
+    let running = s.system.running_apps().unwrap_or_default();
+    let found = games::detect(&running, &s.games, &s.settings.custom_games);
+
+    match (s.tracker.take(), found) {
+        // A game started
+        (None, Some((name, exe))) => {
+            let mut t = games::Tracker {
+                name: name.clone(),
+                exe,
+                started: now,
+                last_seen: now,
+                missing: 0,
+                peak_ram: ram_used,
+                cpu_sum: cpu as f64,
+                samples: 1,
+                auto_session: false,
+            };
+            if s.settings.auto_session && s.session.is_none() && start_session_in(s).is_ok() {
+                if let Some(sess) = &mut s.session {
+                    sess.auto_game = Some(name.clone());
+                    let _ = backups::save_json(&s.session_path, sess);
+                }
+                t.auto_session = true;
+            }
+            println!("[games] {} started ({})", name, t.exe);
+            s.tracker = Some(t);
+            Some(GameEvent::Started { name, started: now })
+        }
+        // Still playing: just measure
+        (Some(mut t), Some(_)) => {
+            t.missing = 0;
+            t.last_seen = now;
+            t.peak_ram = t.peak_ram.max(ram_used);
+            t.cpu_sum += cpu as f64;
+            t.samples += 1;
+            s.tracker = Some(t);
+            None
+        }
+        // Gone? Only after two checks in a row, so a game restarting itself doesn't end it
+        (Some(mut t), None) => {
+            t.missing += 1;
+            if t.missing < 2 {
+                s.tracker = Some(t);
+                return None;
+            }
+            let mut summary = games::GameSummary {
+                game: t.name.clone(),
+                started: t.started,
+                duration: t.last_seen.saturating_sub(t.started),
+                peak_ram: t.peak_ram,
+                ram_total,
+                avg_cpu: (t.cpu_sum / t.samples.max(1) as f64) as f32,
+                ..Default::default()
+            };
+            if let Some(sess) = s.session.clone() {
+                summary.session = true;
+                summary.apps_closed = sess.closed.iter().map(|c| c.name.trim_end_matches(".exe").to_string()).collect();
+                summary.ram_freed = sess.freed_memory;
+                summary.services_paused = sess
+                    .stopped_services
+                    .iter()
+                    .map(|n| session::PAUSED_SERVICES.iter().find(|(id, _)| id == n).map(|(_, l)| l.to_string()).unwrap_or(n.clone()))
+                    .collect();
+                // Only end a session this watcher started; a session you started yourself stays
+                if t.auto_session && sess.auto_game.as_deref() == Some(t.name.as_str()) {
+                    if let Ok(end) = end_session_in(s) {
+                        summary.restored = end.steps;
+                    }
+                }
+            }
+            println!("[games] {} closed after {} s", t.name, summary.duration);
+            s.last_summary = Some(summary.clone());
+            Some(GameEvent::Ended(summary))
+        }
+        (None, None) => None,
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+struct GameStatus {
+    playing: Option<String>,
+    started: u64,
+    games: usize, // installed games being watched
+}
+
+fn game_status_of(s: &AppState) -> GameStatus {
+    GameStatus {
+        playing: s.tracker.as_ref().map(|t| t.name.clone()),
+        started: s.tracker.as_ref().map(|t| t.started).unwrap_or(0),
+        games: s.games.len() + s.settings.custom_games.len(),
+    }
+}
+
+// The summary is its own small window that pops up over the desktop. The page knows it's
+// the summary because of the window's label ("summary"), see main.tsx.
+fn open_summary_window(app: &tauri::AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Some(w) = app.get_webview_window("summary") {
+            let _ = w.eval("location.reload()"); // show the newest summary
+            let _ = w.set_focus();
+            return;
+        }
+        let built = tauri::WebviewWindowBuilder::new(&app, "summary", tauri::WebviewUrl::App("index.html".into()))
+            .title("Game summary")
+            .inner_size(460.0, 540.0)
+            .resizable(false)
+            .always_on_top(true)
+            .center()
+            .focused(true)
+            .build();
+        if let Err(e) = built {
+            println!("[games] can't open the summary window: {}", e);
+        }
+    });
+}
+
+fn watch_games(app: tauri::AppHandle) {
+    let mut sys = sysinfo::System::new();
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(GAME_POLL_SECS));
+        sys.refresh_memory();
+        sys.refresh_cpu_usage();
+        let (event, status, show) = {
+            let state = app.state::<Mutex<AppState>>();
+            let mut s = state.lock().unwrap();
+            let e = game_tick(&mut s, unix_now(), sys.used_memory(), sys.total_memory(), sys.global_cpu_usage());
+            (e, game_status_of(&s), s.settings.show_summary)
+        };
+        match event {
+            Some(GameEvent::Started { name, started }) => {
+                let _ = app.emit("game", GameStatus { playing: Some(name), started, games: status.games });
+            }
+            Some(GameEvent::Ended(summary)) => {
+                let _ = app.emit("game", status);
+                // The main window uses this to offer "Show last summary"
+                let _ = app.emit("game-summary", summary);
+                if show {
+                    open_summary_window(&app);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+#[tauri::command(async)]
+fn game_status(state: tauri::State<Mutex<AppState>>) -> GameStatus {
+    game_status_of(&state.lock().unwrap())
+}
+
+#[tauri::command(async)]
+fn installed_games(state: tauri::State<Mutex<AppState>>) -> Vec<games::KnownGame> {
+    let mut s = state.lock().unwrap();
+    if s.games.is_empty() {
+        s.games = s.system.installed_games().unwrap_or_default();
+        s.games_loaded = unix_now();
+    }
+    s.games.clone()
+}
+
+#[tauri::command(async)]
+fn last_game_summary(state: tauri::State<Mutex<AppState>>) -> Option<games::GameSummary> {
+    state.lock().unwrap().last_summary.clone()
+}
+
+#[tauri::command(async)]
+fn open_game_summary(app: tauri::AppHandle) {
+    open_summary_window(&app);
+}
+
+// macOS only: pretend Counter-Strike 2 is running, to try detection without Windows
+#[tauri::command(async)]
+fn fake_game(running: bool, state: tauri::State<Mutex<AppState>>) {
+    state.lock().unwrap().system.set_fake_game(running);
+}
+
 // ───────────────────────────── restore points ─────────────────────────────
 
 #[tauri::command(async)]
@@ -959,8 +1167,15 @@ pub fn run() {
                 session_path,
                 settings: backups::load_json(&settings_path).unwrap_or_default(),
                 settings_path,
+                tracker: None,
+                last_summary: None,
+                games: Vec::new(),
+                games_loaded: 0,
             };
             app.manage(Mutex::new(state));
+            // Game detection runs in the background for as long as the app is open
+            let handle = app.handle().clone();
+            std::thread::spawn(move || watch_games(handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -987,6 +1202,11 @@ pub fn run() {
             run_checkup,
             set_refresh_rate,
             revert_everything,
+            game_status,
+            installed_games,
+            last_game_summary,
+            open_game_summary,
+            fake_game,
             stats::live_stats,
             stats::system_info
         ])
@@ -1016,6 +1236,10 @@ mod tests {
             session_path,
             settings: session::Settings::default(),
             settings_path,
+            tracker: None,
+            last_summary: None,
+            games: Vec::new(),
+            games_loaded: 0,
         }
     }
 
@@ -1294,6 +1518,48 @@ mod tests {
         let _ = std::fs::remove_file(&s.backup_path);
     }
 
+    // A whole game, played through game_tick: detected, a session starts by itself, the game
+    // closes, and the summary has the playtime, the closed apps and the RAM they used
+    #[test]
+    fn game_detection_runs_a_session_and_sums_it_up() {
+        let mut s = state("game", None);
+        s.settings.auto_session = true;
+        let gb = 1u64 << 30;
+        assert!(game_tick(&mut s, 1000, 8 * gb, 32 * gb, 10.0).is_none(), "no game yet");
+
+        s.system.set_fake_game(true);
+        assert!(matches!(game_tick(&mut s, 1005, 9 * gb, 32 * gb, 20.0), Some(GameEvent::Started { ref name, .. }) if name == "Counter-Strike 2"));
+        assert_eq!(s.session.as_ref().unwrap().auto_game.as_deref(), Some("Counter-Strike 2"));
+        assert!(game_tick(&mut s, 1010, 14 * gb, 32 * gb, 60.0).is_none(), "still playing");
+
+        s.system.set_fake_game(false);
+        assert!(game_tick(&mut s, 1015, 7 * gb, 32 * gb, 5.0).is_none(), "gone once: wait for a second check");
+        let Some(GameEvent::Ended(sum)) = game_tick(&mut s, 1020, 7 * gb, 32 * gb, 5.0) else { panic!("game didn't end") };
+        assert_eq!(sum.game, "Counter-Strike 2");
+        assert_eq!(sum.duration, 5, "playtime ends at the last check the game was seen");
+        assert_eq!(sum.peak_ram, 14 * gb);
+        assert!((sum.avg_cpu - 40.0).abs() < 0.01);
+        assert!(sum.session && sum.apps_closed.contains(&"ms-teams".to_string()));
+        assert!(!sum.apps_closed.iter().any(|a| a == "Discord" || a == "cs2"), "never closes Discord or the game");
+        assert!(sum.ram_freed > 0 && !sum.restored.is_empty());
+        assert!(s.session.is_none(), "the auto-started session ended with the game");
+    }
+
+    // Without auto-session it only tracks playtime, and a session you started yourself stays on
+    #[test]
+    fn game_detection_leaves_manual_sessions_alone() {
+        let mut s = state("game-manual", None);
+        start_session_in(&mut s).unwrap();
+        s.system.set_fake_game(true);
+        game_tick(&mut s, 100, 0, 1, 0.0);
+        s.system.set_fake_game(false);
+        game_tick(&mut s, 105, 0, 1, 0.0);
+        let Some(GameEvent::Ended(sum)) = game_tick(&mut s, 110, 0, 1, 0.0) else { panic!() };
+        assert!(sum.session && sum.restored.is_empty());
+        assert!(s.session.is_some(), "a session you started yourself keeps running");
+        end_session_in(&mut s).unwrap();
+    }
+
     // The browser preview (src/mock.ts) reads the tweak table from src/mock-tweaks.json.
     // This test keeps that file in sync with TWEAKS: if it fails, run
     //   UPDATE_MOCK=1 cargo test
@@ -1341,7 +1607,11 @@ mod tests {
             .iter()
             .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "description": c.description, "selected": c.selected }))
             .collect();
-        let json = serde_json::to_string_pretty(&serde_json::json!({ "tweaks": tweaks, "apps": apps, "cleanups": cleanups })).unwrap()
+        let gaming: Vec<serde_json::Value> = session::GAMING_APPS.iter().map(|(n, k)| serde_json::json!([n, k])).collect();
+        let json = serde_json::to_string_pretty(
+            &serde_json::json!({ "tweaks": tweaks, "apps": apps, "cleanups": cleanups, "gaming_apps": gaming }),
+        )
+        .unwrap()
             + "\n";
 
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/mock-tweaks.json");

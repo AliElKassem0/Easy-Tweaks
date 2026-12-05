@@ -6,6 +6,7 @@
 // prints what it would do. The fake is used on macOS and by the tests, so `cargo test`
 // never changes a real setting, not even on the Windows CI machine.
 use crate::checkup::{Display, Drive, Gpu, MemoryModule};
+use crate::games::KnownGame;
 use crate::cleanup::{Base, Tally};
 use crate::session::RunningApp;
 use std::collections::{HashMap, HashSet};
@@ -87,6 +88,11 @@ pub trait System: Send {
     fn drives(&self) -> Result<Vec<Drive>, String>;
     fn game_libraries(&self) -> Result<Vec<String>, String>; // Steam / Epic game folders
     fn gpus(&self) -> Result<Vec<Gpu>, String>;
+
+    // Installed games (Steam + Epic) with their folders, for game detection
+    fn installed_games(&self) -> Result<Vec<KnownGame>, String>;
+    // macOS/tests only: pretend a game is running (the real system ignores this)
+    fn set_fake_game(&mut self, _running: bool) {}
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -203,7 +209,7 @@ impl FakeSystem {
                 ("PhoneExperienceHost.exe", r"C:\Program Files\WindowsApps\Microsoft.YourPhone\PhoneExperienceHost.exe", 95 << 20),
             ]
             .into_iter()
-            .map(|(name, path, memory)| RunningApp { name: name.into(), path: path.into(), memory })
+            .map(|(name, path, memory)| RunningApp::new(name.into(), path.into(), memory))
             .collect(),
             services: HashSet::from(["WSearch".to_string(), "SysMain".to_string()]),
             // One from a Windows update three days ago
@@ -420,7 +426,7 @@ impl System for FakeSystem {
     fn launch_app(&mut self, path: &str) -> Result<(), String> {
         println!("[fake system] start {} (as the normal user)", path);
         let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_string();
-        self.running.push(RunningApp { name, path: path.into(), memory: 150 << 20 });
+        self.running.push(RunningApp::new(name, path.into(), 150 << 20));
         Ok(())
     }
 
@@ -478,6 +484,27 @@ impl System for FakeSystem {
 
     fn game_libraries(&self) -> Result<Vec<String>, String> {
         Ok(vec![r"C:\Program Files (x86)\Steam".into(), r"D:\SteamLibrary".into(), r"E:\Epic Games".into()])
+    }
+
+    fn installed_games(&self) -> Result<Vec<KnownGame>, String> {
+        let game = |name: &str, dir: &str, source| KnownGame { name: name.into(), dir: dir.into(), source };
+        Ok(vec![
+            game("Counter-Strike 2", r"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive", "Steam"),
+            game("Elden Ring", r"D:\SteamLibrary\steamapps\common\ELDEN RING", "Steam"),
+            game("Cyberpunk 2077", r"D:\SteamLibrary\steamapps\common\Cyberpunk 2077", "Steam"),
+            game("Fortnite", r"E:\Epic Games\Fortnite", "Epic"),
+        ])
+    }
+
+    fn set_fake_game(&mut self, running: bool) {
+        let exe = r"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe";
+        self.running.retain(|a| a.name != "cs2.exe");
+        if running {
+            println!("[fake system] cs2.exe started");
+            self.running.push(RunningApp::new("cs2.exe".into(), exe.into(), 3_400 << 20));
+        } else {
+            println!("[fake system] cs2.exe closed");
+        }
     }
 
     fn gpus(&self) -> Result<Vec<Gpu>, String> {
